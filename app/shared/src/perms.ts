@@ -25,6 +25,10 @@ export const ACTIONS = [
   // daily field record
   { key: 'daily.submit', group: 'Daily log', label: 'Submit the daily log of a work stretch (quantities, labour, machines, time lost)' },
   { key: 'daily.verify', group: 'Daily log', label: 'Verify daily logs (accept, or return for correction)' },
+  // materials
+  { key: 'materials.receive', group: 'Materials', label: 'Record material received at the site store' },
+  { key: 'materials.verify', group: 'Materials', label: 'Verify material receipts and do the stock check' },
+  { key: 'materials.settings', group: 'Materials', label: 'Change the material list, norms, wastage allowances and start date' },
   // issues and grievances
   { key: 'issue.report', group: 'Issues and grievances', label: 'Report issues' },
   { key: 'issue.resolve', group: 'Issues and grievances', label: 'Resolve and re-open issues' },
@@ -68,6 +72,9 @@ const DEFAULTS: Record<Action, Role[]> = {
   'project.progress': ['contractor', 'piu_officer', 'aee', 'dee', 'pmu_officer', 'commissioner'],
   'daily.submit': FIELD,
   'daily.verify': ['aee', 'dee', 'piu_officer', 'commissioner'],
+  'materials.receive': ['contractor', 'contracting_assistant', 'aee', 'dee', 'commissioner', 'piu_officer'],
+  'materials.verify': ['aee', 'dee', 'piu_officer', 'commissioner'],
+  'materials.settings': ['pmu_officer', 'commissioner'],
   'issue.report': FIELD,
   'issue.resolve': OFFICERS,
   'issue.assign': SENIOR,

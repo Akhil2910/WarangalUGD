@@ -1186,3 +1186,12 @@ table.grid tr.sel { background: #eff6ff; }
   .main-col { padding-bottom: 64px; }
 }
 @media print { .rail, .subtabs { display: none !important; } }
+
+/* ---------- materials ---------- */
+.mat-start { background: #fff7ed; border-left: 4px solid #f59e0b; }
+.mat-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 6px 0 12px; }
+.mat-bar .field { margin: 0; }
+.mat-count { width: 7.5rem; text-align: right; }
+.mat-recon .pchip { margin: 0 4px 4px 0; display: inline-block; }
+.mat-recon tr.mat-bad td:first-child { box-shadow: inset 3px 0 0 #ef4444; }
+.mat-form h4 { margin: 12px 0 6px; }

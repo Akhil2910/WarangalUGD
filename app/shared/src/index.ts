@@ -88,3 +88,4 @@ export * from './grievances.ts';
 export * from './project.ts';
 export * from './perms.ts';
 export * from './daily.ts';
+export * from './materials.ts';

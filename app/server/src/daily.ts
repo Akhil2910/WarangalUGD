@@ -19,6 +19,7 @@ import type { Db } from './db.ts';
 import { checkFiles, gpsSchema } from './files.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
+import { checkUse, defaultUse, materialList, materialStart, stores, storeOfWard } from './materials.ts';
 import { codeOf, inArea, iso, loadStretch, parse, saveStatus, type Q } from './works.ts';
 
 const U = () => Number(cur());
@@ -39,6 +40,7 @@ const entryBody = z.object({
   remark: z.string().trim().max(2000).default(''),
   photos: z.array(z.string().uuid()).max(10).default([]),
   gps: gpsSchema,
+  materials: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(10000000)).optional(),
 });
 const decideBody = z.object({ decision: z.enum(['accept', 'return']), note: z.string().trim().max(1000).default(''), override_reason: z.string().trim().max(1000).optional() });
 
@@ -247,7 +249,10 @@ export function registerDaily(app: FastifyInstance, db: Db) {
     const st = await loadStretch(q, code);
     const entries = (await q<Record<string, unknown>>(`${LOG_SELECT} WHERE l.stretch_code = $1 ORDER BY l.log_date DESC LIMIT 400`, [code])).map(shapeLog);
     const dias = [...new Set(((st as unknown as { pipes: [string, number][] }).pipes ?? []).map((p) => String(p[1])))].sort((a, b) => +a - +b);
-    return { entries, totals: await acceptedTotals(q, code), length_m: Math.round(Number(st.length_m)), diameters: dias.length ? dias : ['200'], today: indiaDate(), can: { submit: canSubmit(u, st), verify: canVerify(u, st) } };
+    const start = await materialStart(q);
+    const store = start ? storeOfWard(await stores(q), Number(st.ward)) : null;
+    const materials = start ? { start_date: start, store: store ? store.code : null, items: (await materialList(q, true)).map((m) => ({ id: m.id, name: m.name, unit: m.unit, basis: m.basis, rate: m.rate, dia_mm: m.dia_mm, needs_cert: m.needs_cert })) } : null;
+    return { entries, totals: await acceptedTotals(q, code), length_m: Math.round(Number(st.length_m)), diameters: dias.length ? dias : ['200'], today: indiaDate(), materials, can: { submit: canSubmit(u, st), verify: canVerify(u, st) } };
   });
 
   // submit (or correct a returned / waiting entry)
@@ -272,16 +277,23 @@ export function registerDaily(app: FastifyInstance, db: Db) {
       if (was?.status === 'accepted') throw new HttpError(409, `The ${b.log_date} entry is already accepted. Add today’s work as a new entry, or ask the AEE.`);
       if (tot.pipe_m + pipeTotal(q0) > Number(st.length_m) * 1.15 + 5) throw new HttpError(400, `Pipe laid would total ${Math.round(tot.pipe_m + pipeTotal(q0))} m, more than this ${Math.round(Number(st.length_m))} m work stretch. Check the figure.`);
       const late = b.log_date < addDays(today, -DAILY_LATE_AFTER_DAYS);
-      const vals = [JSON.stringify(q0), JSON.stringify(b.labour), JSON.stringify(b.machines), JSON.stringify(b.hindrances), b.remark, JSON.stringify(b.photos), b.gps ? JSON.stringify(b.gps) : null, late, u.id];
+      // material used: as entered, or by the norms from the quantities (only once material tracking has started)
+      const mStart = await materialStart(t);
+      let used: Record<string, number> = {};
+      if (mStart && b.log_date >= mStart) {
+        const mats = await materialList(t, true);
+        used = b.materials ? Object.fromEntries(Object.entries(b.materials).filter(([id, v]) => v > 0 && mats.some((m) => m.id === Number(id)))) : defaultUse(mats, q0);
+      }
+      const vals = [JSON.stringify(q0), JSON.stringify(b.labour), JSON.stringify(b.machines), JSON.stringify(b.hindrances), b.remark, JSON.stringify(b.photos), b.gps ? JSON.stringify(b.gps) : null, late, u.id, JSON.stringify(used)];
       let id: number;
       if (was) {
-        await t(`UPDATE daily_logs SET quantities = $2, labour = $3, machines = $4, hindrances = $5, remark = $6, photos = $7, gps = $8, late = $9, submitted_by = $10,
+        await t(`UPDATE daily_logs SET quantities = $2, labour = $3, machines = $4, hindrances = $5, remark = $6, photos = $7, gps = $8, late = $9, submitted_by = $10, materials = $11,
                  submitted_at = now(), status = 'submitted', decided_by = NULL, decided_at = NULL WHERE id = $1`, [was.id, ...vals]);
         id = Number(was.id);
         await event(t, id, u.id, was.status === 'returned' ? 'resubmitted' : 'changed');
       } else {
-        const r = await t<{ id: string }>(`INSERT INTO daily_logs (ulb_id, stretch_code, log_date, quantities, labour, machines, hindrances, remark, photos, gps, late, submitted_by)
-                 VALUES (${U()}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`, [code, b.log_date, ...vals]);
+        const r = await t<{ id: string }>(`INSERT INTO daily_logs (ulb_id, stretch_code, log_date, quantities, labour, machines, hindrances, remark, photos, gps, late, submitted_by, materials)
+                 VALUES (${U()}, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`, [code, b.log_date, ...vals]);
         id = Number(r[0].id);
         await event(t, id, u.id, 'submitted');
       }
@@ -304,6 +316,8 @@ export function registerDaily(app: FastifyInstance, db: Db) {
       if (log.submitted_by === u.id && !has(u, 'compliance.verify_own')) throw new HttpError(403, 'Another person must verify your own entry.');
       let statusNote = '';
       if (b.decision === 'accept') {
+        const materialNote = await checkUse(t, u, { id: log.id, ward: Number(st.ward), log_date: log.log_date, materials: (l.materials as Record<string, number>) ?? {} }, b.override_reason);
+        if (materialNote) await t(`UPDATE daily_logs SET material_note = $2 WHERE id = $1`, [log.id, materialNote]);
         await t(`UPDATE daily_logs SET status = 'accepted' WHERE id = $1`, [log.id]);
         const tot = await acceptedTotals(t, log.stretch_code);
         const next = statusFromTotals(st.status, Number(st.length_m), Number(st.planned_manholes) || 0, tot);

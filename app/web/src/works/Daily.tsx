@@ -4,7 +4,7 @@
  *  DailyPage: the Daily log tab: entries to verify, my entries, and reports (a day, a week, a month) with Excel and print.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { DAILY_STATUS, EMPTY_QUANTITIES, HINDRANCES, LABOUR, MACHINES, pipeTotal, QUANTITY_FIELDS, type DailyQuantities } from 'shared';
+import { DAILY_STATUS, EMPTY_QUANTITIES, HINDRANCES, LABOUR, MACHINES, normUse, pipeTotal, QUANTITY_FIELDS, type DailyQuantities, type MaterialBasis } from 'shared';
 import { api } from '../api.ts';
 import { Icon } from '../ui.tsx';
 import { KpiCard, Meter, nf, STATUS } from '../charts.tsx';
@@ -17,7 +17,9 @@ interface Entry {
   labour: Record<string, number>; machines: Record<string, number>; hindrances: { reason: string; hours: number; note: string }[];
   remark: string; photos: string[]; status: 'submitted' | 'accepted' | 'returned'; late: boolean; submitted_by: string; submitted_by_name: string | null;
   submitted_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string; status_note: string;
+  materials?: Record<string, number>; material_note?: string;
 }
+interface MatInfo { start_date: string; store: string | null; items: { id: number; name: string; unit: string; basis: MaterialBasis; rate: number | null; dia_mm: number | null; needs_cert: boolean }[] }
 type Totals = { excavation_m: number; pipe_m: number; bedding_m: number; manholes: number; ics: number; backfill_m: number; road_m: number };
 
 const chip = (s: Entry['status']) => (s === 'accepted' ? 'ok' : s === 'returned' ? 'bad' : 'wait');
@@ -41,7 +43,7 @@ const people = (l: Record<string, number>) => Object.values(l ?? {}).reduce((a, 
 
 // ---------------- on the work stretch card ----------------
 export function DailyTab({ code, meId, onChanged }: { code: string; meId: string; onChanged: () => void }) {
-  const [d, setD] = useState<{ entries: Entry[]; totals: Totals; length_m: number; diameters: string[]; today: string; can: { submit: boolean; verify: boolean } } | null>(null);
+  const [d, setD] = useState<{ entries: Entry[]; totals: Totals; length_m: number; diameters: string[]; today: string; materials: MatInfo | null; can: { submit: boolean; verify: boolean } } | null>(null);
   const [tick, setTick] = useState(0);
   const [edit, setEdit] = useState<string | null>(null);
   useEffect(() => { api<typeof d>(`/api/stretches/${code}/daily`).then(setD); }, [code, tick]);
@@ -61,14 +63,14 @@ export function DailyTab({ code, meId, onChanged }: { code: string; meId: string
           <button className="btn" onClick={() => setEdit('')}>A past day</button>
         </div>
       )}
-      {edit !== null && <EntryForm code={code} date={edit} today={d.today} diameters={d.diameters} existing={d.entries} onDone={(ch) => { setEdit(null); if (ch) reload(); }} />}
+      {edit !== null && <EntryForm code={code} date={edit} today={d.today} diameters={d.diameters} existing={d.entries} materials={d.materials} onDone={(ch) => { setEdit(null); if (ch) reload(); }} />}
       <h4>Entries</h4>
       {d.entries.length ? d.entries.map((e) => <EntryCard key={e.id} e={e} canVerify={d.can.verify && (e.submitted_by !== meId || allowed('compliance.verify_own'))} onChanged={reload} onEdit={d.can.submit && e.status !== 'accepted' ? () => setEdit(e.log_date) : undefined} />) : <p className="muted">No daily log yet.</p>}
     </div>
   );
 }
 
-function EntryForm({ code, date, today, diameters, existing, onDone }: { code: string; date: string; today: string; diameters: string[]; existing: Entry[]; onDone: (changed: boolean) => void }) {
+function EntryForm({ code, date, today, diameters, existing, materials, onDone }: { code: string; date: string; today: string; diameters: string[]; existing: Entry[]; materials: MatInfo | null; onDone: (changed: boolean) => void }) {
   const [day, setDay] = useState(date || today);
   const was = existing.find((e) => e.log_date === day);
   const blank = () => ({ q: { ...EMPTY_QUANTITIES, pipe: {} as Record<string, number> }, labour: {} as Record<string, number>, machines: {} as Record<string, number>, hind: [] as Entry['hindrances'], remark: '', photos: [] as Uploaded[] });
@@ -80,12 +82,21 @@ function EntryForm({ code, date, today, diameters, existing, onDone }: { code: s
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const locked = was?.status === 'accepted';
+  // material used: filled in from the quantities by the norms, unless changed by hand (breakage etc.)
+  const trackMat = !!materials && day >= materials.start_date;
+  const [matEdit, setMatEdit] = useState<Record<string, string>>({});
+  useEffect(() => { setMatEdit(was?.materials ? Object.fromEntries(Object.entries(was.materials).map(([k, v]) => [k, String(v)])) : {}); }, [day, was?.id]);
+  const matAuto = (m: MatInfo['items'][number]) => Math.round(normUse(m, f.q) * 100) / 100;
+  const matVal = (m: MatInfo['items'][number]) => (matEdit[m.id] !== undefined ? matEdit[m.id] : matAuto(m) ? String(matAuto(m)) : '');
+  const matShown = materials ? materials.items.filter((m) => (m.basis !== 'none' && m.rate != null && (m.basis !== 'pipe_m' || diameters.includes(String(m.dia_mm)))) || matEdit[m.id] !== undefined) : [];
+  const [matMore, setMatMore] = useState(false);
   const num = (v: string) => (v === '' ? 0 : Math.max(0, Number(v)));
   const setQ = (k: string, v: string) => setF({ ...f, q: { ...f.q, [k]: num(v) } });
   const save = async () => {
     setBusy(true); setMsg('');
     try {
-      await api(`/api/stretches/${code}/daily`, { log_date: day, quantities: f.q, labour: f.labour, machines: f.machines, hindrances: f.hind.filter((h) => h.hours > 0), remark: f.remark, photos: f.photos.map((p) => p.id), gps });
+      const mats = trackMat ? Object.fromEntries(materials!.items.map((m) => [String(m.id), Number(matVal(m)) || 0] as [string, number]).filter(([, v]) => v > 0)) : undefined;
+      await api(`/api/stretches/${code}/daily`, { log_date: day, quantities: f.q, labour: f.labour, machines: f.machines, hindrances: f.hind.filter((h) => h.hours > 0), remark: f.remark, photos: f.photos.map((p) => p.id), gps, ...(mats ? { materials: mats } : {}) });
       onDone(true);
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
@@ -108,6 +119,17 @@ function EntryForm({ code, date, today, diameters, existing, onDone }: { code: s
               <input type="number" inputMode="decimal" min={0} value={(f.q[q.key as keyof DailyQuantities] as number) || ''} onChange={(e) => setQ(q.key, e.target.value)} /></label>
           ))}
         </div>
+        {trackMat && (<>
+          <h4>Material used{materials!.store ? <span className="muted small"> · from store {materials!.store}</span> : null}</h4>
+          {!materials!.store && <p className="warn small">This ward is not in any package, so there is no store to draw material from. Ask the PMU to add it to a package.</p>}
+          <div className="daily-grid">
+            {(matMore ? materials!.items : matShown).map((m) => (
+              <label key={m.id} className="field">{m.name} ({m.unit}){matEdit[m.id] !== undefined && matAuto(m) !== Number(matEdit[m.id] || 0) ? <span className="muted small"> · norm {nf(matAuto(m), 2)}</span> : null}
+                <input type="number" inputMode="decimal" min={0} value={matVal(m)} onChange={(e) => setMatEdit({ ...matEdit, [m.id]: e.target.value })} /></label>
+            ))}
+          </div>
+          <p className="muted small">Filled in from the work done. Change a figure only if more was used (breakage, wastage). {!matMore && <button className="link" onClick={() => setMatMore(true)}>+ Other materials</button>}</p>
+        </>)}
         <h4>On site</h4>
         <div className="daily-grid">
           {LABOUR.map((l) => <label key={l.key} className="field">{l.label} workers<input type="number" inputMode="numeric" min={0} value={f.labour[l.key] || ''} onChange={(e) => setF({ ...f, labour: { ...f.labour, [l.key]: num(e.target.value) } })} /></label>)}
@@ -171,6 +193,7 @@ function EntryCard({ e, canVerify, onChanged, onEdit, showStretch }: { e: Entry;
       <div className="small muted">By {e.submitted_by_name ?? '—'}, {fmtTime(e.submitted_at)}{e.decided_at ? ` · ${e.status === 'accepted' ? 'accepted' : 'returned'} by ${e.decided_by_name ?? '—'}, ${fmtTime(e.decided_at)}` : ''}</div>
       {e.decision_note && <div className={e.status === 'returned' ? 'warn small' : 'small'}>Note: {e.decision_note}</div>}
       {e.status_note && <div className="small muted">{e.status_note}</div>}
+      {e.material_note && <div className="warn small">{e.material_note}</div>}
       {msg && <p className="error small">{msg}</p>}
       <div className="row-btns">
         {onEdit && <button className="btn ghost" onClick={onEdit}>{e.status === 'returned' ? 'Correct and submit again' : 'Change'}</button>}
@@ -188,7 +211,7 @@ function EntryCard({ e, canVerify, onChanged, onEdit, showStretch }: { e: Entry;
       )}
       {mode === 'override' && (
         <div className="daily-decide">
-          <input placeholder="Reason for overriding the compliance gate" value={note} onChange={(x) => setNote(x.target.value)} />
+          <input placeholder={/Material check/.test(msg) ? 'Reason for accepting without material in stock' : 'Reason for overriding the compliance gate'} value={note} onChange={(x) => setNote(x.target.value)} />
           <button className="btn" onClick={() => { setMode(''); setMsg(''); }}>Cancel</button>
           <button className="btn primary" disabled={busy || note.trim().length < 5} onClick={() => decide('accept', note)}>Accept with override</button>
         </div>
