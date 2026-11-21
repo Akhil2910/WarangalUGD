@@ -11,7 +11,7 @@ import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  addDays, DAILY_BACKDATE_DAYS, DAILY_LATE_AFTER_DAYS, EMPTY_QUANTITIES, HINDRANCES, indiaDate, LABOUR, MACHINES, pipeTotal,
+  addDays, DAILY_BACKDATE_DAYS, DAILY_LATE_AFTER_DAYS, EMPTY_QUANTITIES, HINDRANCES, indiaDate, LABOUR, MACHINES, normUse, pipeTotal,
   QUANTITY_FIELDS, type DailyQuantities, type WorkStatus,
 } from 'shared';
 import { HttpError, type SessionUser } from './auth.ts';
@@ -251,7 +251,17 @@ export function registerDaily(app: FastifyInstance, db: Db) {
     const dias = [...new Set(((st as unknown as { pipes: [string, number][] }).pipes ?? []).map((p) => String(p[1])))].sort((a, b) => +a - +b);
     const start = await materialStart(q);
     const store = start ? storeOfWard(await stores(q), Number(st.ward)) : null;
-    const materials = start ? { start_date: start, store: store ? store.code : null, items: (await materialList(q, true)).map((m) => ({ id: m.id, name: m.name, unit: m.unit, basis: m.basis, rate: m.rate, dia_mm: m.dia_mm, needs_cert: m.needs_cert })) } : null;
+    let materials = null;
+    if (start) {
+      const mats = await materialList(q, true);
+      const acc = entries.filter((e) => e.status === 'accepted' && e.log_date! >= start);
+      const used = mats.map((m) => ({
+        id: m.id, name: m.name, unit: m.unit,
+        used: r2(acc.reduce((a, e) => a + (Number((e as unknown as { materials?: Record<string, number> }).materials?.[String(m.id)]) || 0), 0)),
+        norm: r2(acc.reduce((a, e) => a + normUse(m, e.quantities), 0)),
+      })).filter((x) => x.used || x.norm);
+      materials = { start_date: start, store: store ? store.code : null, used, items: mats.map((m) => ({ id: m.id, name: m.name, unit: m.unit, basis: m.basis, rate: m.rate, dia_mm: m.dia_mm, needs_cert: m.needs_cert })) };
+    }
     return { entries, totals: await acceptedTotals(q, code), length_m: Math.round(Number(st.length_m)), diameters: dias.length ? dias : ['200'], today: indiaDate(), materials, can: { submit: canSubmit(u, st), verify: canVerify(u, st) } };
   });
 

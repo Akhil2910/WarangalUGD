@@ -1,7 +1,8 @@
 /**
  * Material tracking screens.
  *  MaterialsPage (Works → Materials): material received at the site stores (record, verify, test certificates),
- *    the monthly stock check, and the material list with norms, wastage allowances and the start date.
+ *    transfers between stores, write-offs and adjustments to a stock check, the monthly stock check, and the material list
+ *    with norms, wastage allowances and the start date.
  *  MaterialRecon (Reports → Material reconciliation): received, used, what the work should have used, stock and flags.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -24,6 +25,12 @@ interface ReconRow {
   id: number; name: string; unit: string; grp: string; basis: string; wastage_pct: number | null; needs_cert: boolean;
   received: number; rejected: number; certified: number; uncertified: number; used: number; norm: number; stock: number; wastage: number | null;
   pending_receipts: number; counted: number | null; count_diff: number | null; flags: string[];
+  moved_in: number; moved_out: number; written_off: number; adjusted: number; pending_moves: number;
+}
+interface Move {
+  id: number; kind: 'transfer' | 'writeoff' | 'adjust'; material_id: number; material_name: string; unit: string; pkg: number | null; to_pkg: number | null; store_code: string; to_code: string | null;
+  qty: number; cert_qty: number; moved_on: string; reason: string; photos: string[]; count_id: number | null; status: 'submitted' | 'accepted' | 'rejected';
+  submitted_by: string; submitted_by_name: string | null; submitted_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string;
 }
 interface Recon { store: { id: number | null; code: string; name: string }; upto: string; start_date: string | null; last_count: { counted_on: string; by: string | null; note: string } | null; count_due: boolean; rows: ReconRow[]; flagged: number }
 
@@ -42,13 +49,13 @@ function useInfo(tick = 0) {
 }
 
 // ---------------- Works → Materials ----------------
-type View = 'receipts' | 'count' | 'list';
+type View = 'receipts' | 'moves' | 'count' | 'list';
 export function MaterialsPage({ initialView, meId }: { initialView?: string; meId: string }) {
   const [tick, setTick] = useState(0);
   const d = useInfo(tick);
   const [view, setView] = useState<View>((initialView as View) || 'receipts');
   if (!d) return <div className="page"><p className="muted">Loading…</p></div>;
-  const views: [View, string, string][] = [['receipts', 'Material received', 'works'], ...(d.can.verify ? [['count', 'Stock check', 'check'] as [View, string, string]] : []), ['list', 'Material list and norms', 'pencil']];
+  const views: [View, string, string][] = [['receipts', 'Material received', 'works'], ['moves', 'Transfers and write-offs', 'boundary'], ...(d.can.verify ? [['count', 'Stock check', 'check'] as [View, string, string]] : []), ['list', 'Material list and norms', 'pencil']];
   return (
     <div className="page dash mat-page">
       <div className="dash-hero no-print">
@@ -66,6 +73,7 @@ export function MaterialsPage({ initialView, meId }: { initialView?: string; meI
       )}
       <nav className="dash-tabs no-print">{views.map(([k, l, ic]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}><Icon name={ic} />{l}</button>)}</nav>
       {view === 'receipts' && <Receipts d={d} meId={meId} onChanged={() => setTick((t) => t + 1)} />}
+      {view === 'moves' && <Moves d={d} meId={meId} />}
       {view === 'count' && <StockCheck d={d} />}
       {view === 'list' && <MaterialList d={d} onChanged={() => setTick((t) => t + 1)} />}
     </div>
@@ -112,7 +120,7 @@ function Receipts({ d, meId, onChanged }: { d: Info; meId: string; onChanged: ()
       </div>
       {!rows ? <p className="muted">Loading…</p> : rows.length ? rows.map((r) => (
         <ReceiptCard key={r.id} r={r} canVerify={d.can.verify && view !== 'mine' && (r.submitted_by !== meId || allowed('compliance.verify_own'))}
-          canCert={d.can.receive || d.can.verify} onEdit={r.submitted_by === meId && r.status !== 'accepted' ? () => setForm(r) : undefined} onChanged={reload} />
+          canCert={d.can.receive || d.can.verify} canCorrect={d.can.settings} onEdit={r.submitted_by === meId && r.status !== 'accepted' ? () => setForm(r) : undefined} onChanged={reload} />
       )) : <p className="muted">{view === 'verify' ? 'Nothing waiting. All material received in your area is checked.' : 'No material recorded yet.'}</p>}
     </section>
   );
@@ -192,8 +200,10 @@ function CertPicker({ files, setFiles }: { files: Uploaded[]; setFiles: (f: Uplo
   );
 }
 
-function ReceiptCard({ r, canVerify, canCert, onEdit, onChanged }: { r: Receipt; canVerify: boolean; canCert: boolean; onEdit?: () => void; onChanged: () => void }) {
-  const [mode, setMode] = useState<'' | 'accept' | 'return' | 'cert'>('');
+function ReceiptCard({ r, canVerify, canCert, canCorrect, onEdit, onChanged }: { r: Receipt; canVerify: boolean; canCert: boolean; canCorrect?: boolean; onEdit?: () => void; onChanged: () => void }) {
+  const [mode, setMode] = useState<'' | 'accept' | 'return' | 'cert' | 'correct'>('');
+  const [cq, setCq] = useState({ qty: String(r.qty), rej: String(r.rejected_qty) });
+  const [hist, setHist] = useState<{ at: string; action: string; note: string; name: string | null }[] | null>(null);
   const [note, setNote] = useState('');
   const [rej, setRej] = useState('');
   const [certs, setCerts] = useState<Uploaded[]>([]);
@@ -226,6 +236,8 @@ function ReceiptCard({ r, canVerify, canCert, onEdit, onChanged }: { r: Receipt;
       <div className="row-btns">
         {onEdit && <button className="btn ghost" onClick={onEdit}>{r.status === 'returned' ? 'Correct and submit again' : 'Change'}</button>}
         {canCert && r.needs_cert && !r.cert_files.length && !mode && <button className="btn ghost" onClick={() => setMode('cert')}>Add test certificate</button>}
+        {canCorrect && r.status === 'accepted' && !mode && <button className="btn ghost" onClick={() => setMode('correct')}>Correct…</button>}
+        <button className="link small" onClick={() => (hist ? setHist(null) : api<{ events: NonNullable<typeof hist> }>(`/api/materials/receipts/${r.id}/history`).then((x) => setHist(x.events)))}>{hist ? 'Hide history' : 'History'}</button>
         {canVerify && r.status === 'submitted' && !mode && (<>
           <button className="btn primary" disabled={busy} onClick={() => setMode('accept')}>Accept…</button>
           <button className="btn" disabled={busy} onClick={() => setMode('return')}>Return…</button>
@@ -246,12 +258,144 @@ function ReceiptCard({ r, canVerify, canCert, onEdit, onChanged }: { r: Receipt;
           <button className="btn primary" disabled={busy || !note.trim()} onClick={() => act(`/api/materials/receipts/${r.id}/decide`, { decision: 'return', note })}>Return</button>
         </div>
       )}
+      {hist && <ul className="pj-list small">{hist.map((h, i) => <li key={i}><span className="pchip none">{fmtTime(h.at)}</span><span>{h.action}{h.note ? `: ${h.note}` : ''}</span><span className="muted">{h.name}</span></li>)}</ul>}
+      {mode === 'correct' && (
+        <div className="daily-decide">
+          <input type="number" min={0} placeholder={`Received (${r.unit})`} value={cq.qty} onChange={(x) => setCq({ ...cq, qty: x.target.value })} />
+          <input type="number" min={0} placeholder="Rejected" value={cq.rej} onChange={(x) => setCq({ ...cq, rej: x.target.value })} />
+          <input placeholder="Reason for the correction" value={note} onChange={(x) => setNote(x.target.value)} />
+          <button className="btn" onClick={() => setMode('')}>Cancel</button>
+          <button className="btn primary" disabled={busy || note.trim().length < 5 || !(Number(cq.qty) > 0)} onClick={() => act(`/api/materials/receipts/${r.id}/correct`, { qty: Number(cq.qty), rejected_qty: Number(cq.rej) || 0, reason: note })}>Save correction</button>
+        </div>
+      )}
       {mode === 'cert' && (
         <div className="daily-decide">
           <CertPicker files={certs} setFiles={setCerts} />
           <input placeholder="Certificate no. / lab" value={ref} onChange={(x) => setRef(x.target.value)} />
           <button className="btn" onClick={() => setMode('')}>Cancel</button>
           <button className="btn primary" disabled={busy || !certs.length} onClick={() => act(`/api/materials/receipts/${r.id}/certificate`, { cert_files: certs.map((c) => c.id), cert_ref: ref })}>Save</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const moveLine = (x: ReconRow) => [
+  x.moved_in ? `+${nf(x.moved_in, 2)} transferred in` : '', x.moved_out ? `−${nf(x.moved_out, 2)} transferred out` : '',
+  x.written_off ? `−${nf(x.written_off, 2)} written off` : '', x.adjusted ? `${x.adjusted > 0 ? '+' : '−'}${nf(Math.abs(x.adjusted), 2)} adjusted to stock check` : '',
+  x.pending_moves ? `${x.pending_moves} movement${x.pending_moves === 1 ? '' : 's'} waiting` : '',
+].filter(Boolean).join(' · ');
+
+const MOVE_LABEL = { transfer: 'Transfer', writeoff: 'Write-off', adjust: 'Adjustment to stock check' } as const;
+function Moves({ d, meId }: { d: Info; meId: string }) {
+  const canApprove = d.can.verify || d.can.settings;
+  const [view, setView] = useState<'verify' | 'all'>(canApprove ? 'verify' : 'all');
+  const [rows, setRows] = useState<Move[] | null>(null);
+  const [tick, setTick] = useState(0);
+  const [form, setForm] = useState(false);
+  useEffect(() => { setRows(null); api<{ moves: Move[] }>(`/api/materials/moves?view=${view}`).then((r) => setRows(r.moves)); }, [view, tick]);
+  return (
+    <section className="dsec">
+      <div className="dsec-head">
+        <div className="dsec-titles"><span className="dsec-ico"><Icon name="boundary" /></span><div>
+          <h3>Transfers, write-offs and adjustments</h3>
+          <div className="dsec-sub">Stock changes only once approved: transfers and write-offs by the AEE / DEE, adjustments to a stock check by the PMU / Commissioner. Never by the person who recorded it.</div>
+        </div></div>
+        {(d.can.receive || d.can.verify) && !form && <button className="btn primary" onClick={() => setForm(true)}>+ Transfer or write-off</button>}
+      </div>
+      {form && <MoveForm d={d} onDone={(ch) => { setForm(false); if (ch) setTick((t) => t + 1); }} />}
+      <div className="mat-bar">
+        <div className="seg">
+          {canApprove && <button className={view === 'verify' ? 'on' : ''} onClick={() => setView('verify')}>To approve</button>}
+          <button className={view === 'all' ? 'on' : ''} onClick={() => setView('all')}>All</button>
+        </div>
+      </div>
+      {!rows ? <p className="muted">Loading…</p> : rows.length ? rows.map((m) => (
+        <MoveCard key={m.id} m={m} canDecide={view === 'verify' && m.status === 'submitted' && (m.submitted_by !== meId || allowed('compliance.verify_own')) && (m.kind === 'adjust' ? d.can.settings : d.can.verify)} onChanged={() => setTick((t) => t + 1)} />
+      )) : <p className="muted">{view === 'verify' ? 'Nothing waiting for your approval.' : 'No transfers, write-offs or adjustments yet.'}</p>}
+    </section>
+  );
+}
+
+function MoveForm({ d, onDone }: { d: Info; onDone: (changed: boolean) => void }) {
+  const mine = d.stores.filter((s) => s.access);
+  const mats = d.materials.filter((m) => m.active);
+  const [f, setF] = useState({ kind: 'transfer' as 'transfer' | 'writeoff', from: sid(mine[0]?.id ?? null), to: '', material_id: mats[0]?.id ?? 0, qty: '', moved_on: d.today, reason: '' });
+  const [photos, setPhotos] = useState<Uploaded[]>([]);
+  const { gps, state: gpsState } = useGps(true);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const others = d.stores.filter((s) => sid(s.id) !== f.from && s.id != null);
+  const m = mats.find((x) => x.id === Number(f.material_id));
+  const save = async () => {
+    setBusy(true); setMsg('');
+    try {
+      await api('/api/materials/moves', { kind: f.kind, material_id: Number(f.material_id), from: f.from === '0' ? null : Number(f.from), to: f.kind === 'transfer' ? Number(f.to || others[0]?.id) : null, qty: Number(f.qty), moved_on: f.moved_on, reason: f.reason, photos: photos.map((p) => p.id) });
+      onDone(true);
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  if (!mine.length) return <p className="warn">No store is in your area.</p>;
+  return (
+    <div className="daily-form mat-form">
+      <div className="seg">
+        <button className={f.kind === 'transfer' ? 'on' : ''} disabled={d.stores.length < 2} onClick={() => setF({ ...f, kind: 'transfer' })}>Transfer to another store</button>
+        <button className={f.kind === 'writeoff' ? 'on' : ''} onClick={() => setF({ ...f, kind: 'writeoff' })}>Write off (damaged / lost in store)</button>
+      </div>
+      {d.stores.length < 2 && <p className="muted small">Transfers need two or more package stores.</p>}
+      <div className="daily-grid">
+        <label className="field">{f.kind === 'transfer' ? 'From store' : 'Store'}<select value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })}>{mine.map((s) => <option key={sid(s.id)} value={sid(s.id)}>{s.code}</option>)}</select></label>
+        {f.kind === 'transfer' && <label className="field">To store<select value={f.to || sid(others[0]?.id ?? null)} onChange={(e) => setF({ ...f, to: e.target.value })}>{others.map((s) => <option key={sid(s.id)} value={sid(s.id)}>{s.code} · {s.name}</option>)}</select></label>}
+        <label className="field">Material<select value={f.material_id} onChange={(e) => setF({ ...f, material_id: Number(e.target.value) })}>
+          {MATERIAL_GROUPS.map((g) => <optgroup key={g.key} label={g.label}>{mats.filter((x) => x.grp === g.key).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>)}
+        </select></label>
+        <label className="field">Quantity{m ? ` (${m.unit})` : ''}<input type="number" inputMode="decimal" min={0} value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></label>
+        <label className="field">Date<input type="date" value={f.moved_on} max={d.today} onChange={(e) => setF({ ...f, moved_on: e.target.value })} /></label>
+      </div>
+      <label className="field">Reason<input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder={f.kind === 'transfer' ? 'e.g. Needed at the south zone site, north has extra' : 'e.g. Cover cracked while unloading in the store'} /></label>
+      {f.kind === 'writeoff' && <><h4>Photos of the damage</h4><QuickPhotos photos={photos} setPhotos={setPhotos} gps={gps} gpsState={gpsState} /></>}
+      {msg && <p className="error">{msg}</p>}
+      <div className="row-btns">
+        <button className="btn" onClick={() => onDone(false)}>Cancel</button>
+        <button className="btn primary" disabled={busy || !(Number(f.qty) > 0) || f.reason.trim().length < 5} onClick={save}>{busy ? 'Saving…' : 'Send for approval'}</button>
+      </div>
+    </div>
+  );
+}
+
+function MoveCard({ m, canDecide, onChanged }: { m: Move; canDecide: boolean; onChanged: () => void }) {
+  const [mode, setMode] = useState<'' | 'reject'>('');
+  const [note, setNote] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const decide = async (decision: 'accept' | 'reject') => {
+    setBusy(true); setMsg('');
+    try { await api(`/api/materials/moves/${m.id}/decide`, { decision, note }); onChanged(); } catch (x) { setMsg((x as Error).message); } finally { setBusy(false); }
+  };
+  const st = m.status === 'accepted' ? ['ok', 'Approved'] : m.status === 'rejected' ? ['bad', 'Rejected'] : ['wait', 'Waiting for approval'];
+  return (
+    <div className={`daily-entry st-${m.status === 'rejected' ? 'returned' : m.status}`}>
+      <div className="daily-entry-head">
+        <b>{MOVE_LABEL[m.kind]}</b>
+        <span><b>{m.material_name}</b> {m.qty > 0 && m.kind === 'adjust' ? '+' : ''}{nf(m.qty, 2)} {m.unit}</span>
+        <span className="muted">{m.kind === 'transfer' ? `${m.store_code} → ${m.to_code}` : m.store_code} · {fmtDate(m.moved_on)}</span>
+        <span className={`pchip ${st[0]}`}>{st[1]}</span>
+      </div>
+      <div className="small">{m.reason}</div>
+      {m.photos.length > 0 && <div className="daily-photos">{m.photos.map((p) => <a key={p} href={`/api/files/${p}`} target="_blank" rel="noreferrer"><img src={`/api/files/${p}`} alt="Photo" /></a>)}</div>}
+      <div className="small muted">By {m.submitted_by_name ?? '—'}, {fmtTime(m.submitted_at)}{m.decided_at ? ` · ${m.status === 'accepted' ? 'approved' : 'rejected'} by ${m.decided_by_name ?? '—'}, ${fmtTime(m.decided_at)}` : ''}</div>
+      {m.decision_note && <div className={m.status === 'rejected' ? 'warn small' : 'small'}>Note: {m.decision_note}</div>}
+      {msg && <p className="error small">{msg}</p>}
+      {canDecide && !mode && (
+        <div className="row-btns">
+          <button className="btn primary" disabled={busy} onClick={() => decide('accept')}>Approve</button>
+          <button className="btn" disabled={busy} onClick={() => setMode('reject')}>Reject…</button>
+        </div>
+      )}
+      {mode === 'reject' && (
+        <div className="daily-decide">
+          <input placeholder="Why is it rejected?" value={note} onChange={(x) => setNote(x.target.value)} />
+          <button className="btn" onClick={() => setMode('')}>Cancel</button>
+          <button className="btn primary" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</button>
         </div>
       )}
     </div>
@@ -268,6 +412,8 @@ function StockCheck({ d }: { d: Info }) {
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState('');
   const [tick, setTick] = useState(0);
+  const [adj, setAdj] = useState<{ id: number; reason: string } | null>(null);
+  const proposeAdj = async () => { setMsg(''); try { await api(`/api/materials/counts/${adj!.id}/adjust`, { reason: adj!.reason }); setAdj(null); setMsg('Adjustment sent to the PMU / Commissioner for approval.'); } catch (e) { setMsg((e as Error).message); } };
   useEffect(() => {
     setRec(null);
     api<{ stores: Recon[] }>(`/api/materials/reconciliation?package=${store}`).then((r) => setRec(r.stores[0]));
@@ -315,8 +461,15 @@ function StockCheck({ d }: { d: Info }) {
         <ul className="pj-list">{hist.slice(0, 12).map((h) => (
           <li key={h.id}><span className="pchip none">{fmtDate(h.counted_on)}</span>
             <span>{Object.entries(h.counts).map(([id, v]) => { const m = name(id); const diff = v - (h.book[id] ?? 0); return `${m?.name ?? id}: ${nf(v, 2)}${diff ? ` (${diff > 0 ? '+' : ''}${nf(diff, 2)})` : ''}`; }).join(' · ')}</span>
-            <span className="muted small">{h.counted_by_name}</span></li>
+            <span className="muted small">{h.counted_by_name}{Object.entries(h.counts).some(([id, v]) => Math.abs(v - (h.book[id] ?? 0)) > 1e-6) && <> · <button className="link" onClick={() => setAdj({ id: h.id, reason: '' })}>Adjust the books to this check…</button></>}</span></li>
         ))}</ul>
+        {adj && (
+          <div className="daily-decide">
+            <input placeholder="Why do the books differ? (e.g. chamber stolen, police complaint filed)" value={adj.reason} onChange={(e) => setAdj({ ...adj, reason: e.target.value })} />
+            <button className="btn" onClick={() => setAdj(null)}>Cancel</button>
+            <button className="btn primary" disabled={adj.reason.trim().length < 5} onClick={proposeAdj}>Send for approval</button>
+          </div>
+        )}
       </>)}
     </section>
   );
@@ -445,7 +598,7 @@ export function MaterialRecon() {
                   <thead><tr><th>Material</th><th className="fig">Received</th><th className="fig">Used (daily log)</th><th className="fig">Should use (norm)</th><th className="fig">In stock</th><th className="fig">Wastage</th><th className="fig">Stock check</th><th>Flags</th></tr></thead>
                   <tbody>{s.rows.map((x) => (
                     <tr key={x.id} className={x.flags.some((f) => FLAG[f]?.[1] === 'bad') ? 'mat-bad' : ''}>
-                      <td><b>{x.name}</b><div className="muted small">{x.unit}{x.rejected ? ` · ${nf(x.rejected, 2)} rejected` : ''}{x.pending_receipts ? ` · ${x.pending_receipts} receipt${x.pending_receipts === 1 ? '' : 's'} waiting` : ''}</div></td>
+                      <td><b>{x.name}</b><div className="muted small">{x.unit}{x.rejected ? ` · ${nf(x.rejected, 2)} rejected` : ''}{x.pending_receipts ? ` · ${x.pending_receipts} receipt${x.pending_receipts === 1 ? '' : 's'} waiting` : ''}</div>{moveLine(x) && <div className="muted small">{moveLine(x)}</div>}</td>
                       <td className="fig">{nf(x.received, 2)}</td><td className="fig">{nf(x.used, 2)}</td>
                       <td className="fig">{x.basis === 'none' ? '—' : nf(x.norm, 2)}</td><td className="fig">{nf(x.stock, 2)}</td>
                       <td className="fig">{x.wastage == null ? '—' : `${nf(x.wastage, 1)}%`}<div className="muted small">{x.wastage_pct == null ? (x.basis === 'none' ? '' : 'no allowance') : `allowed ${nf(x.wastage_pct, 2)}%`}</div></td>

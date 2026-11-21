@@ -225,6 +225,70 @@ await check('package stores: a ward draws from its package; a ward in no package
   assert.equal(all[0].rows.find((r: { id: number }) => r.id === mid('pipe_200')).stock, 65); // 200 received − (20 + 23 + 90 + 2) used
 });
 
+const recon = async (who = comm) => (await who.get('/api/materials/reconciliation')).json().stores as { store: { code: string; id: number }; rows: { id: number; stock: number; moved_in: number; moved_out: number; written_off: number; adjusted: number; flags: string[] }[] }[];
+const row = (all: Awaited<ReturnType<typeof recon>>, code: string, key: string) => all.find((x) => x.store.code === code)!.rows.find((r) => r.id === mid(key))!;
+const ST = (await comm.get('/api/materials')).json().stores as { id: number; code: string }[];
+const PA = ST.find((x) => x.code === 'PKG-A')!.id, PB = ST.find((x) => x.code === 'PKG-B')!.id;
+
+await check('transfer between package stores: recorded with a reason, never more than the books, approved by the AEE; the certificate goes with it', async () => {
+  assert.equal(row(await recon(), 'PKG-A', 'pipe_200').stock, 65);
+  assert.equal((await contractor.post('/api/materials/moves', { kind: 'transfer', material_id: mid('pipe_200'), from: PA, to: PB, qty: 20, moved_on: today, reason: '' })).statusCode, 400);
+  assert.equal((await contractor.post('/api/materials/moves', { kind: 'transfer', material_id: mid('pipe_200'), from: PA, to: PB, qty: 100, moved_on: today, reason: 'Needed at the south site' })).statusCode, 400);
+  assert.equal((await contractor.post('/api/materials/moves', { kind: 'transfer', material_id: mid('pipe_200'), from: PA, to: PA, qty: 5, moved_on: today, reason: 'Needed at the south site' })).statusCode, 400);
+  const r = await contractor.post('/api/materials/moves', { kind: 'transfer', material_id: mid('pipe_200'), from: PA, to: PB, qty: 20, moved_on: today, reason: 'Needed at the south site' });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(row(await recon(), 'PKG-A', 'pipe_200').stock, 65); // not counted until approved
+  assert.ok(((await aee.get('/api/my-tasks')).json().tasks as { title: string }[]).some((t) => /Approve 1 material transfer/.test(t.title)));
+  assert.equal((await contractor.post(`/api/materials/moves/${r.json().id}/decide`, { decision: 'accept' })).statusCode, 403);
+  assert.equal((await aee.post(`/api/materials/moves/${r.json().id}/decide`, { decision: 'reject' })).statusCode, 400); // needs a reason
+  assert.equal((await aee.post(`/api/materials/moves/${r.json().id}/decide`, { decision: 'accept' })).statusCode, 200);
+  const all = await recon();
+  const a = row(all, 'PKG-A', 'pipe_200'), b = row(all, 'PKG-B', 'pipe_200');
+  assert.deepEqual([a.stock, a.moved_out, b.stock, b.moved_in], [45, 20, 20, 20]);
+  assert.ok(!b.flags.includes('no_certificate')); // certified pipe moved with its certificate
+});
+
+await check('write-off of material damaged in the store: approved by another person; lowers the stock', async () => {
+  const r = await aee.post('/api/materials/moves', { kind: 'writeoff', material_id: mid('mh_cover'), from: PA, qty: 1, moved_on: today, reason: 'Cover cracked in the store' });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal((await aee.post(`/api/materials/moves/${r.json().id}/decide`, { decision: 'accept' })).statusCode, 403); // own record
+  assert.equal((await comm.post(`/api/materials/moves/${r.json().id}/decide`, { decision: 'accept' })).statusCode, 200);
+  const c = row(await recon(), 'PKG-A', 'mh_cover');
+  assert.deepEqual([c.written_off, c.stock], [1, 1]);
+});
+
+await check('adjusting the books to a stock check: proposed by the AEE, approved by the PMU / Commissioner, once per check', async () => {
+  const cnt = await aee.post('/api/materials/counts', { package_id: PA, counted_on: today, counts: { [mid('ic_chamber')]: 3 }, note: 'One chamber missing' });
+  assert.equal(cnt.statusCode, 200); assert.equal(cnt.json().book[String(mid('ic_chamber'))], 4);
+  const cid = Number((await db.query<{ id: number }>('SELECT max(id) AS id FROM material_counts'))[0].id);
+  assert.equal((await contractor.post(`/api/materials/counts/${cid}/adjust`, { reason: 'Missing chamber' })).statusCode, 403);
+  const a = await aee.post(`/api/materials/counts/${cid}/adjust`, { reason: 'One chamber not found, police complaint filed' });
+  assert.equal(a.statusCode, 200, a.body); assert.equal(a.json().adjustments, 1);
+  assert.equal((await aee.post(`/api/materials/counts/${cid}/adjust`, { reason: 'Again please' })).statusCode, 409);
+  assert.ok(((await comm.get('/api/my-tasks')).json().tasks as { title: string }[]).some((t) => /Approve 1 stock adjustment/.test(t.title)));
+  const mv = ((await comm.get('/api/materials/moves?view=verify')).json().moves as { id: number; kind: string; qty: number }[]).find((x) => x.kind === 'adjust')!;
+  assert.equal(mv.qty, -1);
+  assert.equal((await aee.post(`/api/materials/moves/${mv.id}/decide`, { decision: 'accept' })).statusCode, 403); // AEE cannot approve adjustments
+  assert.equal((await comm.post(`/api/materials/moves/${mv.id}/decide`, { decision: 'accept' })).statusCode, 200);
+  const ic = row(await recon(), 'PKG-A', 'ic_chamber');
+  assert.deepEqual([ic.adjusted, ic.stock], [-1, 3]);
+});
+
+await check('correcting an accepted receipt: PMU / Commissioner only, with a reason kept in its history', async () => {
+  const rid = Number((await db.query<{ id: number }>(`SELECT id FROM material_receipts WHERE invoice_no = 'A-1'`))[0].id);
+  assert.equal((await aee.post(`/api/materials/receipts/${rid}/correct`, { qty: 190, reason: 'Challan says 190 m' })).statusCode, 403);
+  assert.equal((await comm.post(`/api/materials/receipts/${rid}/correct`, { qty: 190, rejected_qty: 0, reason: 'Challan says 190 m' })).statusCode, 200);
+  assert.equal(row(await recon(), 'PKG-A', 'pipe_200').stock, 35);
+  const h = (await comm.get(`/api/materials/receipts/${rid}/history`)).json().events as { action: string; note: string }[];
+  assert.ok(h.some((e) => e.action === 'corrected' && /was 200 received/.test(e.note)));
+});
+
+await check('the work stretch card shows material used against what the work should use', async () => {
+  const m = (await aee.get(`/api/stretches/${CODE}/daily`)).json().materials;
+  const pipe = m.used.find((x: { id: number }) => x.id === mid('pipe_200'));
+  assert.deepEqual([pipe.used, pipe.norm], [135, 72]);
+});
+
 console.log(`\n${passed} checks passed (${process.env.DATABASE_URL ? 'postgres' : 'pglite'})`);
 await app.close();
 process.exit(0);

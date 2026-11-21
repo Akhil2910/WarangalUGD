@@ -19,7 +19,7 @@ interface Entry {
   submitted_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string; status_note: string;
   materials?: Record<string, number>; material_note?: string;
 }
-interface MatInfo { start_date: string; store: string | null; items: { id: number; name: string; unit: string; basis: MaterialBasis; rate: number | null; dia_mm: number | null; needs_cert: boolean }[] }
+interface MatInfo { start_date: string; store: string | null; used?: { id: number; name: string; unit: string; used: number; norm: number }[]; items: { id: number; name: string; unit: string; basis: MaterialBasis; rate: number | null; dia_mm: number | null; needs_cert: boolean }[] }
 type Totals = { excavation_m: number; pipe_m: number; bedding_m: number; manholes: number; ics: number; backfill_m: number; road_m: number };
 
 const chip = (s: Entry['status']) => (s === 'accepted' ? 'ok' : s === 'returned' ? 'bad' : 'wait');
@@ -57,6 +57,12 @@ export function DailyTab({ code, meId, onChanged }: { code: string; meId: string
         <Meter label="Pipe laid (accepted daily logs)" value={d.totals.pipe_m} target={d.length_m} unit=" m" digits={1} />
         <div className="small muted">{nf(d.totals.manholes)} manholes · {nf(d.totals.ics)} house connections · {nf(d.totals.road_m, 1)} m road restored · {pct >= 98 ? 'pipe line complete' : `${nf(Math.max(0, d.length_m - d.totals.pipe_m), 1)} m to go`}</div>
       </div>
+      {d.materials?.used && d.materials.used.length > 0 && (
+        <div className="daily-mat small">
+          <b>Material used here</b> <span className="muted">(accepted logs, store {d.materials.store ?? '—'})</span>
+          <ul>{d.materials.used.map((x) => <li key={x.id}>{x.name}: <b>{nf(x.used, 2)} {x.unit}</b>{x.norm ? <span className={x.used > x.norm * 1.0001 ? 'warn' : 'muted'}> · work calls for {nf(x.norm, 2)}{x.used > x.norm * 1.0001 ? ` (+${nf(((x.used - x.norm) / x.norm) * 100, 1)}%)` : ''}</span> : null}</li>)}</ul>
+        </div>
+      )}
       {d.can.submit && !edit && (
         <div className="row-btns">
           <button className="btn primary" onClick={() => setEdit(d.today)}>{todays ? (todays.status === 'accepted' ? 'Today’s log is accepted' : 'Change today’s log') : '+ Today’s log'}</button>
