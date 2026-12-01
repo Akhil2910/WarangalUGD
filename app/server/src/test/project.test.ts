@@ -20,6 +20,8 @@ const db = await openDb();
 await migrate(db, () => {});
 await seedAccounts(db, () => {});
 await loadComplianceItems(db, () => {});
+// these checks are about the older 22-item stretch checklist, which the reform work indicators replace by default
+await db.query(`UPDATE ulbs SET settings = settings || '{"stretch_checks":"checklist"}'::jsonb`);
 const app = await buildApp(db);
 
 const pwFile = readFileSync(path.join(process.env.STATE_DIR, 'initial-passwords.txt'), 'utf8');

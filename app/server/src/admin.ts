@@ -224,6 +224,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
     app_title: z.string().trim().min(3).max(60),
     grievance_due_days: z.number().int().min(1).max(60),
     issue_due_days: z.object({ high: z.number().int().min(1).max(90), medium: z.number().int().min(1).max(90), low: z.number().int().min(1).max(180) }),
+    stretch_checks: z.enum(['work_indicators', 'checklist']).optional(),
   });
   app.post('/api/admin/settings', async (req) => {
     const u = req.user!;
@@ -297,6 +298,11 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
       // the standard compliance lists, as the new ULB's own copy (its System Admin can change them)
       await loadComplianceItems({ query: t } as never, () => {}, undefined, ulb, `${b.code}:`);
       await loadDefaultProjectItems({ query: t } as never, ulb, `${b.code}:`);
+      // the reform masters (stages, project and work indicators), copied from the first ULB as a starting list
+      await t(`INSERT INTO stage_master (ulb_id, no, label, what, records, color, throughout, active)
+               SELECT $1, no, label, what, records, color, throughout, active FROM stage_master WHERE ulb_id = 1`, [ulb]);
+      await t(`INSERT INTO indicator_master (ulb_id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active)
+               SELECT $1, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active FROM indicator_master WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO users (email, name, designation, role, role_key, areas, password_hash, must_change_password, active, ulb_id)
                VALUES ($1,$2,'System Admin','system_admin','system_admin','{"all":true}',$3,true,true,$4)`, [b.admin.email, b.admin.name, hash, ulb]);
       return ulb;

@@ -34,6 +34,8 @@ export const ACTIONS = [
   { key: 'reform.check', group: 'Reforms', label: 'Super-check reform indicator reports (PMU)' },
   { key: 'reform.approve', group: 'Reforms', label: 'Approve reform indicator reports (Commissioner)' },
   { key: 'reform.review', group: 'Reforms', label: 'Review approved reform indicator reports (PDMC)' },
+  { key: 'reform.masters', group: 'Reforms', label: 'Add and change the masters: stages, project indicators, work indicators' },
+  { key: 'stage.set', group: 'Reforms', label: 'Set the work stage of a work stretch (decides its work indicators)' },
   // issues and grievances
   { key: 'issue.report', group: 'Issues and grievances', label: 'Report issues' },
   { key: 'issue.resolve', group: 'Issues and grievances', label: 'Resolve and re-open issues' },
@@ -84,6 +86,8 @@ const DEFAULTS: Record<Action, Role[]> = {
   'reform.check': ['pmu_officer'],
   'reform.approve': ['commissioner'],
   'reform.review': ['pgdmc_officer'],
+  'reform.masters': ['pmu_officer', 'commissioner'],
+  'stage.set': FIELD,
   'issue.report': FIELD,
   'issue.resolve': OFFICERS,
   'issue.assign': SENIOR,

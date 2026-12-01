@@ -20,7 +20,7 @@ import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { checkFiles, gpsSchema } from './files.ts';
 import { issuesForCard, syncIssues } from './issues.ts';
-import { has } from './perms.ts';
+import { has, ulbOf } from './perms.ts';
 import { cur } from './ulbctx.ts';
 /** The current ULB as a plain number (safe to put straight into SQL). */
 const U = () => Number(cur());
@@ -40,6 +40,8 @@ const ITEM_COLS = `id, key, version, sort, name, description, category, due_at, 
 export const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
 
 export async function currentItems(q: Q, includeRetired = false): Promise<(ComplianceItem & { retired_at: string | null })[]> {
+  // the reform work indicators replace the older checklist on stretches: no checklist items, gates or checklist issues then
+  if (!includeRetired && (await ulbOf(q)).settings.stretch_checks === 'work_indicators') return [];
   const rows = await q<ComplianceItem & { retired_at: unknown }>(
     `SELECT ${ITEM_COLS} FROM compliance_items WHERE is_current AND ulb_id = ${U()} ${includeRetired ? '' : 'AND retired_at IS NULL'} ORDER BY sort, key`,
   );
@@ -174,6 +176,8 @@ export async function card(q: Q, u: SessionUser, code: string) {
     // project-level pre-work items that would stop work starting on this road
     project_blocks: st.status.cutting === 'none' && st.status.pipeline === 'not_started' ? (await projectGates(q)).filter((g) => g.gate === 'block').map((g) => g.message) : [],
     can: can(u, st),
+    checks: (await ulbOf(q)).settings.stretch_checks,
+    work_stage: (st as unknown as { work_stage: number | null }).work_stage,
   };
 }
 

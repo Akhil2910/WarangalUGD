@@ -17,6 +17,7 @@ import { Icon } from '../ui.tsx';
 import { allowed } from '../perm.ts';
 import { ISSUE_STATUS, PHASES, ROLE_LABEL, SEVERITY_COLOR, STAGE_PHASE } from 'shared';
 import { DailyTab } from './Daily.tsx';
+import { WorkTab } from './WorkIndicators.tsx';
 
 interface Unit { unit: { id: string; label: string; design_invert?: number | null }; state: UnitState; state_label: string; due_since: string | null; overdue_since: string | null }
 interface ItemView { item: ComplianceItem; applies: boolean; state: UnitState; state_label: string; progress: string; units: Unit[] }
@@ -42,6 +43,9 @@ export interface Card {
   issues: IssueRow[];
   project_blocks?: string[];
   can: { update: boolean; record_compliance: boolean; verify: boolean; approve: boolean; override: boolean; report_issue: boolean; resolve_issue: boolean; assign_issue: boolean; delete_issue: boolean };
+  /** what the stretch is checked against: the reform work indicators, or the older checklist */
+  checks?: 'work_indicators' | 'checklist';
+  work_stage?: number | null;
 }
 
 export interface EndPoint { code: string; lat: number; lon: number; typed?: boolean }
@@ -50,13 +54,13 @@ const stageOf = (k: string) => STAGES.find((s) => s.key === k) ?? STAGES[0];
 const themeOf = (k: string) => COMPLIANCE_THEME.find((s) => s.key === k) ?? COMPLIANCE_THEME[0];
 
 /** The work stretch, as a large pop-up over the map. */
-export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSitePipes }: {
-  code: string; me: { id: string; role: string }; onClose: () => void; onChanged: () => void; onLocate: (c: Card) => void;
+export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSitePipes, startTab }: {
+  code: string; me: { id: string; role: string }; onClose: () => void; onChanged: () => void; onLocate: (c: Card) => void; startTab?: 'work';
   onEditSitePipes?: (c: Card) => void;
 }) {
   const wrap = (inner: React.ReactNode) => <div className="modal" role="dialog" aria-modal="true"><aside className="drawer card-modal">{inner}</aside></div>;
   const [card, setCard] = useState<Card | null>(null);
-  const [tab, setTab] = useState<'overview' | 'update' | 'full' | 'daily' | 'compliance' | 'issues' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'update' | 'full' | 'daily' | 'compliance' | 'work' | 'issues' | 'history'>('overview');
   const [focus, setFocus] = useState('');
   const [qr, setQr] = useState(false);
   const [photos, setPhotos] = useState(false);
@@ -66,9 +70,9 @@ export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSite
   useEffect(() => {
     setCard(null);
     setError('');
-    setTab('overview');
+    setTab(startTab ?? 'overview');
     load();
-  }, [code]);
+  }, [code, startTab]);
   const updated = (c: Card) => {
     setCard(c);
     onChanged();
@@ -86,7 +90,7 @@ export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSite
     ['overview', 'Overview'],
     ...(card.can.update ? [['update', 'Update'] as [typeof tab, string]] : []),
     ['daily', 'Daily log'],
-    ['compliance', `Compliance${bad ? ` (${bad}!)` : ''}`],
+    card.checks === 'checklist' ? ['compliance', `Compliance${bad ? ` (${bad}!)` : ''}`] : ['work', 'Work indicators'],
     ['issues', `Issues${openIssues ? ` (${openIssues})` : ''}`],
     ['history', 'History'],
   ];
@@ -100,7 +104,9 @@ export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSite
         </div>
         <div className="whead-side">
           <span className="pill" style={{ background: st.color }}>{st.label}</span>
-          <span className="pill" style={{ background: th.color }} title={th.label}>Compliance{card.compliance.summary.score !== null ? ` ${card.compliance.summary.score}%` : ''}</span>
+          {card.checks === 'checklist'
+            ? <span className="pill" style={{ background: th.color }} title={th.label}>Compliance{card.compliance.summary.score !== null ? ` ${card.compliance.summary.score}%` : ''}</span>
+            : <button className="pill pill-btn" style={{ background: '#0e1e45' }} title="Work stage (set by hand) — open the work indicators" onClick={() => setTab('work')}>Work stage {card.work_stage ?? 0}</button>}
           <MoreMenu items={[
             { label: 'Show on map', icon: 'pin', onClick: () => onLocate(card) },
             { label: 'QR board for citizens', icon: 'qr', onClick: () => setQr(true) },
@@ -143,6 +149,7 @@ export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSite
         {tab === 'full' && <><button className="link" onClick={() => setTab('update')}>‹ Back to quick update</button><StatusTab card={card} onSaved={updated} /></>}
         {tab === 'daily' && <DailyTab code={code} meId={me.id} onChanged={() => { load(); onChanged(); }} />}
         {tab === 'compliance' && <ComplianceTab card={card} me={me} onSaved={updated} focus={focus} />}
+        {tab === 'work' && <WorkTab code={code} onChanged={() => { load(); onChanged(); }} />}
         {tab === 'issues' && <IssuesTab card={card} reload={() => { load(); onChanged(); }} />}
         {tab === 'history' && <HistoryTab code={code} version={s.version} />}
       </div>

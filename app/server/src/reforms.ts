@@ -1,17 +1,19 @@
 /**
- * Reforms: the 12 reforms with their indicators (shared/src/reforms.ts) and the indicator reports for each period.
+ * Reforms: the 12 reforms with their project indicators (the indicator master, Reforms → Masters) and the reports for each
+ * period, and a summary of their work indicators (checked on each work stretch, workind.ts).
  * Each report goes PIU Officer (reports, Level 1) → PMU Officer (super check) → Commissioner (approves) → PDMC (reviews).
  * The PMU or the Commissioner may return it to the PIU with a reason; the PDMC records the review, with observations if any.
  * One person never takes two steps on the same report.
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { indiaDate, INDICATORS, REFORMS, REPORT_STATUS, reformPeriods, type PeriodStatus, type ReportStatus } from 'shared';
+import { indiaDate, REFORMS, REPORT_STATUS, reformPeriods, type PeriodStatus, type ReportStatus } from 'shared';
 import { HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
+import { indicatorsOf, workSummary } from './workind.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -49,6 +51,8 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
     };
   };
   const canReport = !!u && has(u, 'reform.report');
+  const INDICATORS = await indicatorsOf(q, 'project');
+  const work = await workSummary(q);
   const reforms = REFORMS.map((rf) => {
     const indicators = INDICATORS.filter((i) => i.reform === rf.code).map((ind) => {
       const periods = reformPeriods(ind.freq, today).map((p) => {
@@ -62,7 +66,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
     });
     const count = (f: (s: PeriodStatus) => boolean) => indicators.filter((i) => f(i.status)).length;
     return {
-      ...rf, indicators,
+      ...rf, indicators, work: work.filter((w) => w.reform === rf.code),
       counts: {
         total: indicators.length,
         // pass / fail count once the Commissioner has approved the report
@@ -120,7 +124,7 @@ export function registerReforms(app: FastifyInstance, db: Db) {
     const u = req.user!;
     if (!has(u, 'reform.report')) throw new HttpError(403, 'The PIU Officer reports reform indicators.');
     const b = parse(reportBody, req.body);
-    const ind = INDICATORS.find((i) => i.code === req.params.code);
+    const ind = (await indicatorsOf(q, 'project')).find((i) => i.code === req.params.code);
     if (!ind) throw new HttpError(404, 'Indicator not found.');
     if (!reformPeriods(ind.freq, indiaDate()).some((p) => p.key === b.period)) throw new HttpError(400, 'That period cannot be reported.');
     if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply yet.');

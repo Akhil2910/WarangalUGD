@@ -25,6 +25,7 @@ import { MyTasksButton, MyTasksModal, TodayPage, useMyTasks, type Task } from '.
 import { QuickJump } from './works/QuickJump.tsx';
 import { MaterialRecon, MaterialsPage } from './works/Materials.tsx';
 import { ReformsPage } from './works/Reforms.tsx';
+import { MastersPage, WorkReportsPage, type WorkFilter } from './works/WorkIndicators.tsx';
 import { addUtilityIcons, utilIconUrl } from './utilIcons.ts';
 // MapLibre 6 runs its tile parsing in a separate worker file; let Vite bundle it and tell MapLibre where it is.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -44,7 +45,7 @@ const bboxOf = (coords: unknown): BBox => {
   walk(coords);
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 };
-type Tab = 'reforms' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
+type Tab = 'reforms' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
 type Hub = 'map' | 'today' | 'works' | 'checks' | 'reforms' | 'reports' | 'utilities' | 'admin';
 /** The hubs of the side rail (Admin below them), each with its pages shown as sub-tabs. */
 const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string][] }[] = [
@@ -52,14 +53,14 @@ const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string][] }[]
   { key: 'today', label: 'Today', icon: 'bell', leaves: [['today', 'Today']] },
   { key: 'works', label: 'Works', icon: 'works', leaves: [['works', 'Work stretches'], ['daily', 'Daily log'], ['materials', 'Materials'], ['project', 'Project timeline']] },
   { key: 'checks', label: 'Checks', icon: 'compliance', leaves: [['compliance', 'Compliance'], ['issues', 'Issues'], ['grievances', 'Grievances']] },
-  { key: 'reforms', label: 'Reforms', icon: 'reforms', leaves: [['reforms', 'Reforms']] },
+  { key: 'reforms', label: 'Reforms', icon: 'reforms', leaves: [['reforms', 'Reforms'], ['wreports', 'Work-indicator reports'], ['masters', 'Masters']] },
   { key: 'reports', label: 'Reports', icon: 'dashboard', leaves: [['dashboard', 'Dashboard'], ['dreports', 'Daily reports'], ['mrecon', 'Material reconciliation'], ['pprogress', 'Project progress']] },
   { key: 'utilities', label: 'Utilities', icon: 'utilities', leaves: [['utilities', 'Utilities']] },
   { key: 'admin', label: 'Admin', icon: 'admin', leaves: [['admin', 'Admin']] },
 ];
 const hubOf = (t: Tab): Hub => HUBS.find((h) => h.leaves.some(([l]) => l === t))!.key;
 /** Which page a My-tasks item belongs to (for the counts on the rail and the sub-tabs). */
-const TASK_PAGE: Record<string, Tab> = { reform: 'reforms', materials: 'materials', mrecon: 'mrecon', daily: 'daily', timeline: 'project', project: 'compliance', stretch_compliance: 'compliance', issue: 'issues', grievance: 'grievances' };
+const TASK_PAGE: Record<string, Tab> = { reform: 'reforms', work: 'wreports', materials: 'materials', mrecon: 'mrecon', daily: 'daily', timeline: 'project', project: 'compliance', stretch_compliance: 'compliance', issue: 'issues', grievance: 'grievances' };
 
 /** Which style settings each layer switch has. */
 const STYLE_OF: Record<string, StyleKey[]> = {
@@ -125,6 +126,12 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const [jump, setJump] = useState(false);
   const [matView, setMatView] = useState('');
   const [reformFocus, setReformFocus] = useState<{ code: string; period?: string } | null>(null);
+  /** Filter for the work-indicator reports page (from Reforms, the dashboard or My tasks). */
+  const [workFocus, setWorkFocus] = useState<WorkFilter | null>(null);
+  /** Open the stretch card on its Work indicators tab. */
+  const [openWork, setOpenWork] = useState(false);
+  const openStretchWork = (c: string) => { setOpenWork(true); setOpenCode(c); };
+  const goWork = (f: WorkFilter) => { setWorkFocus({ ...f }); setTab('wreports'); };
   const [more, setMore] = useState(false);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setJump(true); } };
@@ -586,6 +593,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'materials') { setMatView(t.link.view ?? ''); setTab('materials'); }
     else if (t.link.type === 'mrecon') setTab('mrecon');
     else if (t.link.type === 'reform') { setReformFocus({ code: t.link.code, period: t.link.period }); setTab('reforms'); }
+    else if (t.link.type === 'work') goWork({ status: t.link.status, mine: true });
   };
   const leafCount = (l: Tab) => tasks.filter((t) => TASK_PAGE[t.link.type] === l).length;
 
@@ -782,7 +790,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
           </div>
         )}
         {marking?.form && <UtilityForm layer={marking.layer} onSave={saveUtility} onCancel={() => setMarking(null)} />}
-        {tab === 'dashboard' && meta && <DashboardPage zones={meta.admin_zones} onOpenStretch={setOpenCode} />}
+        {tab === 'dashboard' && meta && <DashboardPage zones={meta.admin_zones} onOpenStretch={setOpenCode} onOpenWork={goWork} />}
         {tab === 'grievances' && meta && <GrievancesPage zones={meta.admin_zones} onOpenStretch={setOpenCode} onGoTo={(lon, lat) => goToPoint(lon, lat, 19)} refreshKey={refreshKey} onChanged={changed} />}
         {tab === 'admin' && isAdmin && <AdminPage me={user} />}
         {tab === 'utilities' && (
@@ -807,7 +815,9 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
         {tab === 'daily' && <DailyPage key={dailyView ?? ''} initialView={dailyView} onOpenStretch={setOpenCode} mode="entries" />}
         {tab === 'dreports' && <DailyPage mode="reports" onOpenStretch={setOpenCode} />}
         {tab === 'pprogress' && <ProjectPage key="progress" initialView="progress" />}
-        {tab === 'reforms' && <ReformsPage focus={reformFocus} onChanged={changed} />}
+        {tab === 'reforms' && <ReformsPage focus={reformFocus} onChanged={changed} onOpenWork={(f) => goWork({ ...f, mine: false })} onMasters={() => setTab('masters')} />}
+        {tab === 'wreports' && <WorkReportsPage focus={workFocus} onOpen={openStretchWork} onChanged={changed} zones={(meta?.admin_zones ?? []).map((z) => z.id)} />}
+        {tab === 'masters' && <MastersPage onChanged={changed} />}
         {tab === 'materials' && <MaterialsPage key={matView} initialView={matView || undefined} meId={user.id} />}
         {tab === 'mrecon' && <MaterialRecon />}
         {tab === 'today' && <TodayPage tasks={tasks} name={user.name} onGo={goTask} />}
@@ -816,7 +826,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
             role={user.role} level={compLevel} setLevel={setCompLevel} focus={compFocus} />
         )}
         {openCode && (
-          <StretchCard code={openCode} me={user} onClose={() => setOpenCode(null)} onChanged={changed} onLocate={(c) => { setOpenCode(null); locate(c); }} onEditSitePipes={canMake ? editPipes : undefined} />
+          <StretchCard code={openCode} me={user} startTab={openWork ? 'work' : undefined} onClose={() => { setOpenCode(null); setOpenWork(false); }} onChanged={changed} onLocate={(c) => { setOpenCode(null); locate(c); }} onEditSitePipes={canMake ? editPipes : undefined} />
         )}
       </div>
         </div>

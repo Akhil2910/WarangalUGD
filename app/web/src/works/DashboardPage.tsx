@@ -9,6 +9,7 @@ import { api } from '../api.ts';
 import { fmtTime } from './util.tsx';
 import { ACCENT, heat, KpiCard, Meter, RankBars, Ring, Sparkline, StackBar, StackRows, STATUS, StatusIcon, TrendChart } from '../charts.tsx';
 import { Icon } from '../ui.tsx';
+import { WorkSummary, type WorkFilter } from './WorkIndicators.tsx';
 
 interface Fig {
   works: { count: number; km: number; pipe_laid_m: number; restored_m: number; approved_m: number; manholes_planned: number; manholes_built: number; laid_pct_of_works: number;
@@ -32,8 +33,8 @@ interface Dash {
     attention: { key: string; phase: string; name: string; period_label: string; status: string; status_label: string; due: string | null; valid_to: string | null }[];
   };
 }
-type View = 'overall' | 'areas' | 'progress' | 'compliance' | 'issues' | 'grievances' | 'activity';
-const VIEWS: [View, string, string][] = [['overall', 'Overall', 'dashboard'], ['areas', 'By area', 'boundary'], ['progress', 'Work progress', 'works'], ['compliance', 'Compliance', 'compliance'], ['issues', 'Issues', 'issues'], ['grievances', 'Grievances', 'grievances'], ['activity', 'Field activity', 'network']];
+type View = 'overall' | 'reforms' | 'areas' | 'progress' | 'compliance' | 'issues' | 'grievances' | 'activity';
+const VIEWS: [View, string, string][] = [['overall', 'Overall', 'dashboard'], ['reforms', 'Reform work indicators', 'reforms'], ['areas', 'By area', 'boundary'], ['progress', 'Work progress', 'works'], ['compliance', 'Compliance', 'compliance'], ['issues', 'Issues', 'issues'], ['grievances', 'Grievances', 'grievances'], ['activity', 'Field activity', 'network']];
 const LEVEL_LABEL = { zone: 'GWMC zone', ward: 'Ward', sewer: 'Sewerage zone' } as const;
 const nf = (n: number, dg = 0) => n.toLocaleString('en-IN', { maximumFractionDigits: dg });
 const km = (m: number) => (m / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -47,7 +48,7 @@ function download(name: string, head: string[], rows: (string | number | null)[]
   a.click();
 }
 
-export function DashboardPage({ zones, onOpenStretch }: { zones: { id: string }[]; onOpenStretch: (c: string) => void }) {
+export function DashboardPage({ zones, onOpenStretch, onOpenWork }: { zones: { id: string }[]; onOpenStretch: (c: string) => void; onOpenWork: (f: WorkFilter) => void }) {
   const [view, setView] = useState<View>('overall');
   const [level, setLevel] = useState<'zone' | 'ward' | 'sewer'>('zone');
   const [f, setF] = useState({ zone: '', ward: '', sewer: '' });
@@ -89,6 +90,7 @@ export function DashboardPage({ zones, onOpenStretch }: { zones: { id: string }[
           {view === 'issues' && <IssuesView d={d} />}
           {view === 'grievances' && <GrievancesView d={d} />}
           {view === 'activity' && <Activity d={d} />}
+          {view === 'reforms' && <WorkSummary onOpen={onOpenWork} />}
         </>
       )}
     </div>

@@ -7,7 +7,7 @@ import { fmtTime } from './util.tsx';
 
 type Section = 'users' | 'roles' | 'settings' | 'audit' | 'ulbs';
 interface Overview { ulb: { id: number; name: string; name_local: string; code: string; settings: Settings }; users: number; active_users: number; roles_in_use: number; can: Record<string, boolean> }
-interface Settings { short_name: string; app_title: string; grievance_due_days: number; issue_due_days: { high: number; medium: number; low: number } }
+interface Settings { short_name: string; app_title: string; grievance_due_days: number; issue_due_days: { high: number; medium: number; low: number }; stretch_checks?: 'work_indicators' | 'checklist' }
 interface URow { id: string; email: string; name: string; designation: string; phone: string; role: string; role_key: string; role_label: string; areas: { all?: boolean; admin_zones?: string[]; wards?: number[] }; active: boolean; last_sign_in: string | null }
 interface RoleRow { key: string; label: string; base_role: string; builtin: boolean; active: boolean; duty: string; grants: string[]; changed: boolean; users: number }
 interface ActionDef { key: string; group: string; label: string }
@@ -266,7 +266,7 @@ function RoleForm({ r, roles, onClose }: { r: RoleRow | null; roles: RoleRow[]; 
 // ---------------- organisation and deadlines ----------------
 function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
   const s = o.ulb.settings;
-  const [f, setF] = useState({ name: o.ulb.name, name_local: o.ulb.name_local, short_name: s.short_name, app_title: s.app_title, grievance_due_days: s.grievance_due_days, ...s.issue_due_days });
+  const [f, setF] = useState({ name: o.ulb.name, name_local: o.ulb.name_local, short_name: s.short_name, app_title: s.app_title, grievance_due_days: s.grievance_due_days, ...s.issue_due_days, stretch_checks: s.stretch_checks ?? 'work_indicators' });
   const [msg, setMsg] = useState('');
   const num = (k: 'grievance_due_days' | 'high' | 'medium' | 'low', label: string) => (
     <label className="field">{label}<span className="days-in"><input type="number" min={1} max={180} value={f[k]} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) })} /> days</span></label>
@@ -274,7 +274,7 @@ function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
   const save = async () => {
     setMsg('');
     try {
-      await api('/api/admin/settings', { name: f.name, name_local: f.name_local, short_name: f.short_name, app_title: f.app_title, grievance_due_days: f.grievance_due_days, issue_due_days: { high: f.high, medium: f.medium, low: f.low } });
+      await api('/api/admin/settings', { name: f.name, name_local: f.name_local, short_name: f.short_name, app_title: f.app_title, grievance_due_days: f.grievance_due_days, issue_due_days: { high: f.high, medium: f.medium, low: f.low }, stretch_checks: f.stretch_checks });
       setMsg('Saved. New issues and grievances use these deadlines; existing ones keep theirs.');
       onSaved();
     } catch (e) { setMsg((e as Error).message); }
@@ -285,6 +285,12 @@ function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
         <div className="dsec-head"><div className="dsec-titles"><span className="dsec-ico"><Icon name="admin" /></span><div><h3>Organisation</h3><div className="dsec-sub">Shown in the app and to citizens</div></div></div></div>
         <label className="field">Name of the ULB<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field">Name in Telugu<input value={f.name_local} onChange={(e) => setF({ ...f, name_local: e.target.value })} lang="te" /></label>
+        <label className="field">Work stretches are checked against
+          <select value={f.stretch_checks} onChange={(e) => setF({ ...f, stretch_checks: e.target.value as 'work_indicators' | 'checklist' })}>
+            <option value="work_indicators">Reform work indicators, by work stage (Reforms → Masters)</option>
+            <option value="checklist">The older 22-item compliance checklist</option>
+          </select>
+        </label>
         <div className="two">
           <label className="field">Short name<input value={f.short_name} onChange={(e) => setF({ ...f, short_name: e.target.value })} /></label>
           <label className="field">App title<input value={f.app_title} onChange={(e) => setF({ ...f, app_title: e.target.value })} /></label>

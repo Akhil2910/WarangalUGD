@@ -13,7 +13,8 @@ interface Report {
 }
 interface Period { key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
 interface Ind { code: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
-interface Reform { code: string; title: string; summary: string; indicators: Ind[]; counts: Record<'total' | 'passed' | 'failed' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
+export interface WorkSum { id: number; code: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; passed: number; failed: number }
+interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'passed' | 'failed' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
@@ -32,7 +33,7 @@ const STAGES: { key: 0 | 1 | 2 | 3 | 4; title: string; who: string }[] = [
 ];
 const needsMe = (i: Ind) => i.periods.some((p) => p.report?.can_act || (p.status === 'returned' && p.can_report));
 
-export function ReformsPage({ focus, onChanged }: { focus?: { code: string; period?: string } | null; onChanged: () => void }) {
+export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus?: { code: string; period?: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void }) {
   const [data, setData] = useState<{ reforms: Reform[] } | null>(null);
   const [open, setOpen] = useState<{ code: string; period?: string } | null>(focus ?? null);
   const [tick, setTick] = useState(0);
@@ -59,7 +60,11 @@ export function ReformsPage({ focus, onChanged }: { focus?: { code: string; peri
       <div className="rf-top">
         <div>
           <h2>Reforms</h2>
-          <p className="muted small">{data.reforms.length} reforms · {all.length} indicators · each report is checked by four people in turn</p>
+          <p className="muted small">{data.reforms.length} reforms · {all.length} project indicators · {data.reforms.reduce((a, r) => a + new Set(r.work.map((w) => w.code)).size, 0)} work indicators on the work stretches · each report is checked by four people in turn</p>
+        </div>
+        <div className="rf-top-btns">
+          <button className="btn" onClick={() => onOpenWork({})}><Icon name="works" size={16} /> Work-indicator reports</button>
+          <button className="btn" onClick={onMasters}><Icon name="admin" size={16} /> Masters</button>
         </div>
         <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform or indicator" /></label>
       </div>
@@ -93,7 +98,7 @@ export function ReformsPage({ focus, onChanged }: { focus?: { code: string; peri
           const ret = r.indicators.filter((i) => i.status === 'returned').length;
           const seg = [4, 3, 2, 1, 0].map((k) => ({ k, n: r.indicators.filter((i) => STEP_AT[i.status] === k && i.status !== 'returned').length }));
           return (
-            <section key={r.code} className={`rf-row ${total ? '' : 'rf-none-row'}`}>
+            <section key={r.code} className={`rf-row ${total || r.work.length ? '' : 'rf-none-row'}`}>
               <div className="rf-side">
                 <div className="rf-side-top"><span className="rf-code">{r.code}</span><h3>{r.title}</h3></div>
                 <p>{r.summary}</p>
@@ -113,7 +118,8 @@ export function ReformsPage({ focus, onChanged }: { focus?: { code: string; peri
                 )}
               </div>
               <div className="rf-main">
-                {total === 0 && <div className="rf-noind">No indicators in the list for this reform yet.</div>}
+                {total === 0 && !r.work.length && <div className="rf-noind">No indicators in the list for this reform yet.</div>}
+                {total > 0 && r.work.length > 0 && <div className="rf-sub">Project indicators <span className="muted">· reported for the whole project</span></div>}
                 {inds.map((i) => {
                   const k = STEP_AT[i.status];
                   const obs = i.status === 'reviewed' && i.periods.find((p) => p.report)?.report?.observation;
@@ -138,6 +144,7 @@ export function ReformsPage({ focus, onChanged }: { focus?: { code: string; peri
                     </button>
                   );
                 })}
+                {r.work.length > 0 && stage === 'all' && <WorkRows rows={r.work.filter((w) => !text || `${w.code} ${w.name} ${r.code} ${r.title}`.toLowerCase().includes(text))} onOpen={onOpenWork} />}
               </div>
             </section>
           );
@@ -145,6 +152,37 @@ export function ReformsPage({ focus, onChanged }: { focus?: { code: string; peri
       </div>
       {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onClose={() => setOpen(null)} onDone={() => { setTick((t) => t + 1); onChanged(); }} />}
     </div></div>
+  );
+}
+
+/** A reform's work indicators: one line per indicator, with the stages it is checked at and where the stretch reports are. */
+function WorkRows({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?: string; stage?: number }) => void }) {
+  const codes = [...new Set(rows.map((w) => w.code))];
+  return (
+    <>
+      <div className="rf-sub">Work indicators <span className="muted">· checked on each work stretch, at its stage</span></div>
+      {codes.map((c) => {
+        const at = rows.filter((w) => w.code === c);
+        const sum = (k: keyof WorkSum) => at.reduce((a, w) => a + (w[k] as number), 0);
+        const chain = sum('submitted') + sum('checked_n') + sum('approved');
+        return (
+          <button key={c} className="rf-ind rf-work" onClick={() => onOpen({ indicator: c })}>
+            <span className="rf-icode">{c}</span>
+            <span className="rf-iwhat">
+              <span className="rf-iname">{at[0].name}</span>
+              <span className="rf-wstages">{at.map((w) => <span key={w.id} className="rf-wst" title={w.checked}>{w.stage_no} · {w.stage_label}</span>)}</span>
+            </span>
+            <span className="rf-wnums">
+              <span title="Stretches where it is due now"><b>{sum('due').toLocaleString('en-IN')}</b> due</span>
+              <span className={sum('to_report') ? 'due-t' : 'muted'}><b>{sum('to_report').toLocaleString('en-IN')}</b> to report</span>
+              <span className={chain ? 'wait-t' : 'muted'}><b>{chain}</b> in approval</span>
+              {sum('returned') > 0 && <span className="bad-t"><b>{sum('returned')}</b> returned</span>}
+              <span className="muted"><b>{sum('reviewed')}</b> done · {sum('passed')} pass · {sum('failed')} fail</span>
+            </span>
+          </button>
+        );
+      })}
+    </>
   );
 }
 
@@ -185,7 +223,7 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
 }
 
 /** The four steps of a report: who took each, when, and what they wrote. */
-function Track({ report }: { report: Report | null }) {
+export function Track({ report }: { report: Pick<Report, 'steps' | 'observation'> | null }) {
   const steps = report?.steps ?? [];
   const returned = steps.find((s) => s.step === 'returned');
   return (
@@ -212,13 +250,13 @@ function Track({ report }: { report: Report | null }) {
   );
 }
 
-function Decide({ report, onDone }: { report: Report; onDone: () => void }) {
+export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 'status'>; url?: string; onDone: () => void }) {
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async (decision: 'forward' | 'return' | 'observation') => {
     setBusy(true); setMsg('');
-    try { await api(`/api/reforms/reports/${report.id}/decide`, { decision, note }); onDone(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+    try { await api(url ?? `/api/reforms/reports/${report.id}/decide`, { decision, note }); onDone(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
   const isReview = report.status === 'approved';
   const forward = report.status === 'submitted' ? 'Super-checked: send to the Commissioner' : report.status === 'checked' ? 'Approve' : 'Reviewed: no observations';
@@ -237,7 +275,8 @@ function Decide({ report, onDone }: { report: Report; onDone: () => void }) {
   );
 }
 
-function ReportForm({ ind, period, onCancel, onDone }: { ind: Ind; period: string; onCancel: () => void; onDone: () => void }) {
+/** The PIU's report: result, optional numbers (project indicators), a note and the evidence. */
+export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onDone }: { ind?: Pick<Ind, 'code'>; period?: string; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
   const [result, setResult] = useState<ReformResult | ''>('');
   const [a, setA] = useState('');
   const [b, setB] = useState('');
@@ -264,7 +303,9 @@ function ReportForm({ ind, period, onCancel, onDone }: { ind: Ind; period: strin
     if (!result) { setMsg('Choose the result: pass, fail or not applicable yet.'); return; }
     setBusy(true); setMsg('');
     try {
-      await api(`/api/reforms/indicators/${ind.code}/report`, { period, result, achieved: num(a), out_of: num(b), note, files: files.filter((f) => f.state === 'ok').map((f) => f.up!) });
+      const up = files.filter((f) => f.state === 'ok').map((f) => f.up!);
+      if (postUrl) await api(postUrl, { result, note, files: up });
+      else await api(`/api/reforms/indicators/${ind!.code}/report`, { period, result, achieved: num(a), out_of: num(b), note, files: up });
       onDone();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
@@ -275,12 +316,12 @@ function ReportForm({ ind, period, onCancel, onDone }: { ind: Ind; period: strin
           {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip ${result === k ? 'on' : ''}`} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}
         </div>
       </div>
-      <div className="rf-nums">
+      {numbers && <><div className="rf-nums">
         <label className="field">Achieved<input type="number" min={0} value={a} onChange={(e) => setA(e.target.value)} /></label>
         <label className="field">Out of<input type="number" min={0} value={b} onChange={(e) => setB(e.target.value)} /></label>
         <span className="rf-pct">{pct(num(a), num(b)) ?? ''}</span>
       </div>
-      <p className="muted small">Optional: the numbers from “How it is measured”.</p>
+      <p className="muted small">Optional: the numbers from “How it is measured”.</p></>}
       <label className="field">{result === 'na' ? 'Why it does not apply yet' : 'Note'}<textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></label>
       <div className="field">
         <span>Evidence {result === 'na' ? '(optional)' : '(needed)'} <span className="muted small">· PDF or photo</span></span>

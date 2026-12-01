@@ -21,6 +21,8 @@ const db = await openDb();
 await migrate(db, () => {});
 await seedAccounts(db, () => {});
 await loadComplianceItems(db, () => {});
+// these checks are about the older 22-item stretch checklist, which the reform work indicators replace by default
+await db.query(`UPDATE ulbs SET settings = settings || '{"stretch_checks":"checklist"}'::jsonb`);
 const app = await buildApp(db);
 await db.query(`INSERT INTO project_records (item_key, period, status, valid_to, note, override) SELECT key, '', 'verified', '2099-12-31', 'test set-up', 'test set-up' FROM project_items WHERE gate = 'block' AND ulb_id = 1`);
 // a State Admin (made directly: no seeded account has this role)
