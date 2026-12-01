@@ -29,6 +29,11 @@ export const ACTIONS = [
   { key: 'materials.receive', group: 'Materials', label: 'Record material received at the site store' },
   { key: 'materials.verify', group: 'Materials', label: 'Verify material receipts and do the stock check' },
   { key: 'materials.settings', group: 'Materials', label: 'Change the material list, norms, wastage allowances and start date' },
+  // reforms (indicator reports: PIU → PMU → Commissioner → PDMC)
+  { key: 'reform.report', group: 'Reforms', label: 'Report reform indicators (PIU, Level 1)' },
+  { key: 'reform.check', group: 'Reforms', label: 'Super-check reform indicator reports (PMU)' },
+  { key: 'reform.approve', group: 'Reforms', label: 'Approve reform indicator reports (Commissioner)' },
+  { key: 'reform.review', group: 'Reforms', label: 'Review approved reform indicator reports (PDMC)' },
   // issues and grievances
   { key: 'issue.report', group: 'Issues and grievances', label: 'Report issues' },
   { key: 'issue.resolve', group: 'Issues and grievances', label: 'Resolve and re-open issues' },
@@ -75,6 +80,10 @@ const DEFAULTS: Record<Action, Role[]> = {
   'materials.receive': ['contractor', 'contracting_assistant', 'aee', 'dee', 'commissioner', 'piu_officer'],
   'materials.verify': ['aee', 'dee', 'piu_officer', 'commissioner'],
   'materials.settings': ['pmu_officer', 'commissioner'],
+  'reform.report': ['piu_officer'],
+  'reform.check': ['pmu_officer'],
+  'reform.approve': ['commissioner'],
+  'reform.review': ['pgdmc_officer'],
   'issue.report': FIELD,
   'issue.resolve': OFFICERS,
   'issue.assign': SENIOR,

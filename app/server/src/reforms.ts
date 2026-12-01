@@ -1,0 +1,169 @@
+/**
+ * Reforms: the 12 reforms with their indicators (shared/src/reforms.ts) and the indicator reports for each period.
+ * Each report goes PIU Officer (reports, Level 1) → PMU Officer (super check) → Commissioner (approves) → PDMC (reviews).
+ * The PMU or the Commissioner may return it to the PIU with a reason; the PDMC records the review, with observations if any.
+ * One person never takes two steps on the same report.
+ */
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { indiaDate, INDICATORS, REFORMS, REPORT_STATUS, reformPeriods, type PeriodStatus, type ReportStatus } from 'shared';
+import { HttpError, type SessionUser } from './auth.ts';
+import type { Db } from './db.ts';
+import { iso, type Q } from './works.ts';
+import { has } from './perms.ts';
+import { cur } from './ulbctx.ts';
+const U = () => Number(cur());
+
+/** Which permission takes the next step on a report in this status, and the status it moves to. */
+const NEXT: Partial<Record<ReportStatus, { action: 'reform.check' | 'reform.approve' | 'reform.review'; to: ReportStatus; who: string }>> = {
+  submitted: { action: 'reform.check', to: 'checked', who: 'the PMU Officer' },
+  checked: { action: 'reform.approve', to: 'approved', who: 'the Commissioner' },
+  approved: { action: 'reform.review', to: 'reviewed', who: 'the PDMC' },
+};
+
+interface StepRow { report_id: string; step: string; note: string; by_user: string; by_name: string | null; by_role: string | null; at: unknown }
+interface RepRow {
+  id: string; indicator: string; period: string; result: string; achieved: unknown; out_of: unknown; note: string; files: { id: string; name: string; kind: string }[];
+  status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown;
+}
+
+export async function reformState(q: Q, u: SessionUser | null, today = indiaDate()) {
+  const reps = await q<RepRow>(`SELECT * FROM reform_reports WHERE ulb_id = ${U()} ORDER BY id DESC`);
+  const steps = await q<StepRow>(
+    `SELECT s.report_id, s.step, s.note, s.by_user, s.at, us.name AS by_name, us.role AS by_role FROM reform_steps s
+     JOIN reform_reports r ON r.id = s.report_id LEFT JOIN users us ON us.id = s.by_user WHERE r.ulb_id = ${U()} ORDER BY s.at, s.id`);
+  const stepsOf = new Map<string, StepRow[]>();
+  for (const s of steps) stepsOf.set(String(s.report_id), [...(stepsOf.get(String(s.report_id)) ?? []), s]);
+  const latest = new Map<string, RepRow>();
+  for (const r of reps) if (!latest.has(`${r.indicator}|${r.period}`)) latest.set(`${r.indicator}|${r.period}`, r);
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const shape = (r: RepRow) => {
+    const st = (stepsOf.get(String(r.id)) ?? []).map((s) => ({ step: s.step, note: s.note, by_name: s.by_name, by_role: s.by_role, at: iso(s.at), mine: !!u && s.by_user === u.id }));
+    const next = NEXT[r.status];
+    const tookPart = st.some((s) => s.mine && s.step !== 'returned');
+    return {
+      id: Number(r.id), result: r.result, achieved: num(r.achieved), out_of: num(r.out_of), note: r.note, files: r.files, status: r.status,
+      observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
+      can_act: !!u && !!next && has(u, next.action) && !tookPart,
+      blocked_reason: !!u && !!next && has(u, next.action) && tookPart ? 'You took an earlier step on this report; another person must take this one.' : '',
+    };
+  };
+  const canReport = !!u && has(u, 'reform.report');
+  const reforms = REFORMS.map((rf) => {
+    const indicators = INDICATORS.filter((i) => i.reform === rf.code).map((ind) => {
+      const periods = reformPeriods(ind.freq, today).map((p) => {
+        const r = latest.get(`${ind.code}|${p.key}`);
+        const status: PeriodStatus = r ? r.status : 'not_reported';
+        return { ...p, status, status_label: REPORT_STATUS[status].label, report: r ? shape(r) : null, can_report: canReport && (status === 'not_reported' || status === 'returned') };
+      });
+      // the indicator's headline: the newest period that has a report, otherwise the newest period
+      const head = periods.find((p) => p.report) ?? periods[0];
+      return { ...ind, periods, status: head.status, status_label: head.status_label, head_period: head.label, result: head.report?.result ?? null };
+    });
+    const count = (f: (s: PeriodStatus) => boolean) => indicators.filter((i) => f(i.status)).length;
+    return {
+      ...rf, indicators,
+      counts: {
+        total: indicators.length,
+        // pass / fail count once the Commissioner has approved the report
+        passed: indicators.filter((i) => i.result === 'pass' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        failed: indicators.filter((i) => i.result === 'fail' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        waiting: count((s) => s === 'submitted' || s === 'checked' || s === 'approved'),
+        reviewed: count((s) => s === 'reviewed'),
+        returned: count((s) => s === 'returned'),
+        not_reported: count((s) => s === 'not_reported'),
+      },
+    };
+  });
+  return { reforms, today };
+}
+
+/** My-tasks entries: reports waiting for this person's step, and returned reports for the PIU. */
+export async function reformTasks(q: Q, u: SessionUser) {
+  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  if (!['reform.report', 'reform.check', 'reform.approve', 'reform.review'].some((a) => has(u, a as never))) return tasks;
+  const st = await reformState(q, u);
+  for (const rf of st.reforms) for (const ind of rf.indicators) for (const p of ind.periods) {
+    const what = `${ind.code} ${ind.name}${p.label ? `, ${p.label}` : ''}`;
+    if (p.report?.can_act) {
+      const verb = { submitted: 'Super-check', checked: 'Approve', approved: 'Review' }[p.report.status as 'submitted'] ?? 'Act on';
+      tasks.push({ kind: 'reform', tone: 'wait', title: `${verb}: ${what}`, detail: `${rf.code} ${rf.title}`, due: null, link: { type: 'reform', code: ind.code, period: p.key } });
+    } else if (p.status === 'returned' && p.can_report) {
+      tasks.push({ kind: 'reform', tone: 'bad', title: `Report again: ${what}`, detail: 'Returned to the PIU', due: null, link: { type: 'reform', code: ind.code, period: p.key } });
+    }
+  }
+  return tasks;
+}
+
+const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.string().max(200).default(''), kind: z.enum(['photo', 'document']) });
+const reportBody = z.object({
+  period: z.string().max(20).default(''),
+  result: z.enum(['pass', 'fail', 'na']),
+  achieved: z.number().min(0).max(1e12).nullable().default(null),
+  out_of: z.number().min(0).max(1e12).nullable().default(null),
+  note: z.string().trim().max(3000).default(''),
+  files: z.array(fileRef).max(10).default([]),
+});
+const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
+
+export function registerReforms(app: FastifyInstance, db: Db) {
+  const q: Q = db.query.bind(db);
+  const parse = <T>(s: z.ZodType<T>, v: unknown): T => {
+    const r = s.safeParse(v);
+    if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join('.') || 'value'}: ${i.message}`).join('; '));
+    return r.data;
+  };
+
+  app.get('/api/reforms', async (req) => reformState(q, req.user!));
+
+  app.post<{ Params: { code: string } }>('/api/reforms/indicators/:code/report', async (req) => {
+    const u = req.user!;
+    if (!has(u, 'reform.report')) throw new HttpError(403, 'The PIU Officer reports reform indicators.');
+    const b = parse(reportBody, req.body);
+    const ind = INDICATORS.find((i) => i.code === req.params.code);
+    if (!ind) throw new HttpError(404, 'Indicator not found.');
+    if (!reformPeriods(ind.freq, indiaDate()).some((p) => p.key === b.period)) throw new HttpError(400, 'That period cannot be reported.');
+    if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply yet.');
+    if (b.result !== 'na' && !b.files.length) throw new HttpError(400, 'Attach the evidence (a document or photo).');
+    if (b.achieved !== null && b.out_of !== null && b.achieved > b.out_of) throw new HttpError(400, 'The number achieved is more than the number it is out of.');
+    if ((b.achieved === null) !== (b.out_of === null)) throw new HttpError(400, 'Enter both numbers (achieved and out of), or neither.');
+    return db.tx(async (t) => {
+      const prev = await t<{ status: string }>(`SELECT status FROM reform_reports WHERE ulb_id = ${U()} AND indicator = $1 AND period = $2 ORDER BY id DESC LIMIT 1 FOR UPDATE`, [ind.code, b.period]);
+      if (prev[0] && prev[0].status !== 'returned') throw new HttpError(409, `This period is already reported (${REPORT_STATUS[prev[0].status as ReportStatus].label.toLowerCase()}).`);
+      for (const f of b.files) if (!(await t(`SELECT 1 FROM files WHERE id = $1 AND ulb_id = ${U()}`, [f.id])).length) throw new HttpError(400, 'An attached file was not found. Attach it again.');
+      const [r] = await t<{ id: string }>(
+        `INSERT INTO reform_reports (ulb_id, indicator, period, result, achieved, out_of, note, files, submitted_by) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [ind.code, b.period, b.result, b.achieved, b.out_of, b.note, JSON.stringify(b.files), u.id]);
+      await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'submitted', b.note, u.id]);
+      return { ok: true, id: Number(r.id) };
+    });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/reforms/reports/:id/decide', async (req) => {
+    const u = req.user!;
+    const b = parse(decideBody, req.body);
+    return db.tx(async (t) => {
+      const [r] = await t<{ id: string; status: ReportStatus }>(`SELECT id, status FROM reform_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [Number(req.params.id)]);
+      if (!r) throw new HttpError(404, 'Report not found.');
+      const next = NEXT[r.status];
+      if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
+      if (!has(u, next.action)) throw new HttpError(403, `This step is for ${next.who}.`);
+      const mine = await t(`SELECT 1 FROM reform_steps WHERE report_id = $1 AND by_user = $2 AND step <> 'returned'`, [r.id, u.id]);
+      if (mine.length) throw new HttpError(403, 'You took an earlier step on this report; another person must take this one.');
+      if (b.decision === 'return') {
+        if (r.status === 'approved') throw new HttpError(400, 'The PDMC reviews an approved report; record observations instead of returning it.');
+        if (!b.note) throw new HttpError(400, 'Give the reason for returning it, so the PIU can correct it.');
+        await t(`UPDATE reform_reports SET status = 'returned' WHERE id = $1`, [r.id]);
+        await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'returned', b.note, u.id]);
+        return { ok: true, status: 'returned' };
+      }
+      if (b.decision === 'observation') {
+        if (r.status !== 'approved') throw new HttpError(400, 'Observations are recorded at the PDMC review.');
+        if (!b.note) throw new HttpError(400, 'Write the observations.');
+      }
+      await t('UPDATE reform_reports SET status = $2, observation = $3 WHERE id = $1', [r.id, next.to, b.decision === 'observation']);
+      await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, b.note, u.id]);
+      return { ok: true, status: next.to };
+    });
+  });
+}

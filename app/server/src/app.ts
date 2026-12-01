@@ -21,6 +21,7 @@ import { registerAdmin } from './admin.ts';
 import { registerSchedule } from './schedule.ts';
 import { registerDaily } from './daily.ts';
 import { registerMaterials } from './materials.ts';
+import { registerReforms } from './reforms.ts';
 
 export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -82,6 +83,7 @@ export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise
   registerSchedule(app, db);
   registerDaily(app, db);
   registerMaterials(app, db);
+  registerReforms(app, db);
   await loadDefaultProjectItems(db);
   app.get('/api/health', async () => {
     await db.query('SELECT 1');

@@ -15,6 +15,7 @@ import { has } from './perms.ts';
 import { scheduleTasks } from './schedule.ts';
 import { dailyTasks } from './daily.ts';
 import { materialTasks } from './materials.ts';
+import { reformTasks } from './reforms.ts';
 import { cur, curPrefix } from './ulbctx.ts';
 /** The current ULB as a plain number (safe to put straight into SQL). */
 const U = () => Number(cur());
@@ -289,6 +290,7 @@ export function registerProject(app: FastifyInstance, db: Db) {
     tasks.push(...(await scheduleTasks(q, u)));
     tasks.push(...(await dailyTasks(q, u)));
     tasks.push(...(await materialTasks(q, u)));
+    tasks.push(...(await reformTasks(q, u)));
     tasks.sort((a, b) => rank[a.tone] - rank[b.tone] || String(a.due ?? '9').localeCompare(String(b.due ?? '9')));
     return { tasks };
   });
