@@ -158,7 +158,7 @@ export function registerDashboard(app: FastifyInstance, db: Db) {
        FROM compliance_items i LEFT JOIN compliance_records r ON r.item_key = i.key AND r.stretch_code IN (SELECT code FROM stretches WHERE source = 'site' AND ulb_id = ${U()} AND NOT hidden ${f.ward ? `AND ward = ${Number(f.ward)}` : ''})
        WHERE i.is_current AND i.ulb_id = ${U()} AND i.retired_at IS NULL GROUP BY i.key, i.name, i.due_at, i.sort ORDER BY i.sort`);
 
-    const idle = works.filter((w) => !['not_started', 'restored_approved'].includes(w.stage) && new Date(w.updated_at as string) < new Date(Date.now() - 7 * 86400000))
+    const idle = works.filter((w) => !['not_started', 'completed'].includes(w.stage) && new Date(w.updated_at as string) < new Date(Date.now() - 7 * 86400000))
       .map((w) => ({ code: w.code, name: w.road_name, ward: w.ward, stage: w.stage, last_update: iso(w.updated_at) }));
 
     // ---- project-level compliance (whole project; not split by area) ----

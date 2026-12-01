@@ -932,7 +932,7 @@ table.grid tbody tr:hover { background: #f1f5ff; }
 .more-menu button:hover { background: #f1f5f9; }
 .more-menu .ico { color: #2563eb; }
 .wtrack-wrap { padding: 12px 16px 6px; }
-.wtrack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.wtrack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, 1fr); }
 .wtrack li { display: grid; justify-items: center; gap: 5px; text-align: center; font-size: 0.76rem; color: #94a3b8; font-weight: 600; position: relative; }
 .wtrack li span { width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; background: #e2e8f0; color: #64748b; font-weight: 800; font-size: 0.78rem; position: relative; z-index: 1; }
 .wtrack li:not(:first-child)::before { content: ''; position: absolute; top: 0.85rem; right: 50%; width: 100%; height: 3px; background: #e2e8f0; }
@@ -1197,3 +1197,8 @@ table.grid tr.sel { background: #eff6ff; }
 .mat-form h4 { margin: 12px 0 6px; }
 .daily-mat { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
 .daily-mat ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* stages of the works (8 steps) */
+.qtrench { display: flex; gap: 10px; flex-wrap: wrap; }
+.qtrench label { display: grid; gap: 4px; font-size: 0.85rem; flex: 1; min-width: 8rem; }
+@media (max-width: 760px) { .wtrack li { font-size: 0.58rem; } .wtrack li span { width: 1.4rem; height: 1.4rem; font-size: 0.68rem; } }

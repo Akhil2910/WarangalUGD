@@ -121,6 +121,7 @@ const BULK_FIELDS = z.object({
   restoration: z.enum(RESTORATION).optional(),
   motorability: z.enum(MOTORABILITY.map((m) => m.key) as [string, ...string[]]).optional(),
   drain_clogged: z.boolean().optional(), stagnation: z.boolean().optional(), potholes: z.boolean().optional(), uneven_backfill: z.boolean().optional(),
+  rolled: z.boolean().optional(),
 });
 
 /** [minLon, minLat, maxLon, maxLat] of a work stretch's roads (for "go to"). */

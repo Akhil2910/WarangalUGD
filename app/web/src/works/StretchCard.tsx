@@ -3,7 +3,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  APPROVAL, COMPLIANCE_THEME, CUTTING, EVIDENCE_KINDS, MOTORABILITY, PIPELINE, ROAD_TYPES, STAGES, UNIT_STATE_COLOR,
+  APPROVAL, COMPLIANCE_THEME, CUTTING, EVIDENCE_KINDS, isDeepTrench, isRecut, MOTORABILITY, PIPELINE, ROAD_TYPES, SOILS, STAGES, UNIT_STATE_COLOR,
   normaliseStatus, passRuleText, restorationLabel, validateStatus, STATUS_LABELS,
   type ComplianceItem, type UnitState, type WorkStatus, type Approval,
 } from 'shared';
@@ -229,7 +229,11 @@ function StatusTab({ card, onSaved }: { card: Card; onSaved: (c: Card) => void }
     setNote('');
   }, [s.version]);
   const next = useMemo(() => normaliseStatus(form), [form]);
-  const check = useMemo(() => validateStatus(s.status, next, s, photos.length, s.approval), [next, photos.length, s]);
+  const recut = isRecut(s.status, next);
+  const check = useMemo(() => {
+    const c = validateStatus(s.status, next, s, photos.length, s.approval);
+    return recut && !note.trim() ? { ...c, errors: [...c.errors, 'This road was already restored: cutting it again is a re-cut. Write the reason in the note.'] } : c;
+  }, [next, photos.length, s, recut, note]);
   const set = <K extends keyof WorkStatus>(k: K, v: WorkStatus[K]) => setForm((f) => ({ ...f, [k]: v }));
   const num = (k: keyof WorkStatus, nullable = false) => (
     <input type="number" inputMode="numeric" min={0} value={(form[k] as number | null) ?? ''} disabled={!editing}
@@ -282,6 +286,16 @@ function StatusTab({ card, onSaved }: { card: Card; onSaved: (c: Card) => void }
       <fieldset><legend>B · Road cutting</legend>
         <label>Road cutting {sel('cutting', CUTTING)}</label>
         {form.cutting !== 'none' && <label>Cut length (m, optional) {num('cut_length_m', true)}</label>}
+        {(form.cutting === 'trench_open' || form.trench_depth_m != null) && (<>
+          <label>Trench depth (m)
+            <input type="number" inputMode="decimal" min={0} step="0.1" value={form.trench_depth_m ?? ''} disabled={!editing} onChange={(e) => set('trench_depth_m', e.target.value === '' ? null : Number(e.target.value))} /></label>
+          <label>Soil
+            <select value={form.soil ?? ''} disabled={!editing} onChange={(e) => set('soil', (e.target.value || null) as WorkStatus['soil'])}>
+              <option value="">Not recorded</option>{SOILS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            </select></label>
+          {isDeepTrench(next) && <p className="warn small">Deep trench: sides supported, a ladder, the setback and a deep-trench permit at the spot.</p>}
+        </>)}
+        {s.status.recuts > 0 && <div className="muted small">Re-cut {s.status.recuts} time{s.status.recuts === 1 ? '' : 's'} after restoration (reasons in History).</div>}
       </fieldset>
       <fieldset><legend>C · Road restoration</legend>
         <label>Road type
@@ -298,6 +312,7 @@ function StatusTab({ card, onSaved }: { card: Card; onSaved: (c: Card) => void }
         <div className="muted small">Approval: {APPROVAL.find((a) => a.key === s.approval)?.label}</div>
       </fieldset>
       <fieldset><legend>D · Motorability</legend>
+        {form.cutting === 'backfilled' && yes('rolled')}
         <label>Road is {sel('motorability', MOTORABILITY)}</label>
       </fieldset>
       <fieldset><legend>E · Utilities</legend>

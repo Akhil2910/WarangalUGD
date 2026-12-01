@@ -127,14 +127,14 @@ await check('compliance needs its evidence; permission recorded with reference +
   assert.equal(r2.statusCode, 200, r2.body);
   assert.equal(itemState(r2.json().card, 'permissions_valid'), 'complied');
 });
-await check('road cut saved with warnings for the other before-cutting items; stage Work in progress', async () => {
+await check('road cut saved with warnings for the other before-cutting items; stage Dug', async () => {
   const r = await save(insp, { cutting: 'road_cut', cut_length_m: 40 }, { gps: await (async () => { const g = (await insp.get(`/api/stretches/${CODE}`)).json().stretch.geom.coordinates[0][0]; return { lat: g[1], lon: g[0], accuracy_m: 8 }; })() });
   assert.equal(r.statusCode, 200, r.body);
   const w = r.json().warnings.join(' ');
   assert.match(w, /Existing utilities located and marked/);
   assert.match(w, /Work board displayed/);
   assert.equal(r.json().distance, 0);
-  assert.equal(r.json().card.stretch.stage, 'in_progress');
+  assert.equal(r.json().card.stretch.stage, 'dug');
   assert.equal(itemState(r.json().card, 'barricading'), 'due');
 });
 await check('history: who, from -> to, snapshot, GPS distance, warnings', async () => {
@@ -208,7 +208,7 @@ await check('restoration: road type needed, photo required; final step waits for
   const r3 = await save(insp, { restoration: 'done', road_type: 'cc' }, { photos: [await upload('photo')] });
   assert.equal(r3.statusCode, 200, r3.body);
   assert.equal(r3.json().card.stretch.approval, 'pending');
-  assert.equal(r3.json().card.stretch.stage, 'restored_awaiting');
+  assert.equal(r3.json().card.stretch.stage, 'road_laid');
   assert.equal(itemState(r3.json().card, 'cube_test'), 'due'); // CC roads only
 });
 await check('approval: AEE cannot approve; DEE rejection needs a reason; DEE approves', async () => {
@@ -216,16 +216,16 @@ await check('approval: AEE cannot approve; DEE rejection needs a reason; DEE app
   assert.equal((await dee.post(`/api/stretches/${CODE}/approval`, { decision: 'reject' })).statusCode, 400);
   const r = await dee.post(`/api/stretches/${CODE}/approval`, { decision: 'approve', note: 'Seen on site' });
   assert.equal(r.statusCode, 200, r.body);
-  assert.equal(r.json().card.stretch.stage, 'restored_approved');
+  assert.equal(r.json().card.stretch.stage, 'completed');
   assert.ok(r.json().warnings.some((w: string) => /cube test/i.test(w)));
 });
 await check('monitoring list and map states reflect the stretch', async () => {
-  const l = (await viewer.get('/api/works?stage=restored_approved')).json();
+  const l = (await viewer.get('/api/works?stage=completed')).json();
   assert.equal(l.total, 1);
   assert.equal(l.rows[0].code, CODE);
   assert.equal(l.by_stage.reduce((a: number, s: { n: number }) => a + s.n, 0), 2);
   const st = (await viewer.get('/api/stretches/states')).json().states;
-  assert.deepEqual(st.find((x: string[]) => x[0] === CODE).slice(0, 2), [CODE, 'restored_approved']);
+  assert.deepEqual(st.find((x: string[]) => x[0] === CODE).slice(0, 2), [CODE, 'completed']);
   assert.equal((await viewer.get('/api/works?sort=bogus')).statusCode, 400);
 });
 await check('Commissioner override of a blocking gate is recorded with the reason', async () => {

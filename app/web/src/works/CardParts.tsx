@@ -3,7 +3,7 @@
  * details), quick Update for field staff, photo gallery.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { CUTTING, ROAD_TYPES, normaliseStatus, stepGuarded, validateStatus, type WorkStatus } from 'shared';
+import { CUTTING, isRecut, ROAD_TYPES, SOILS, STAGES, normaliseStatus, stageIndex, stepGuarded, validateStatus, type WorkStatus } from 'shared';
 import { api, ApiError } from '../api.ts';
 import { Icon } from '../ui.tsx';
 import { Modal } from './Modal.tsx';
@@ -11,24 +11,15 @@ import { allowed } from '../perm.ts';
 import type { Card } from './StretchCard.tsx';
 import { fmtDate, fmtTime, GpsBadge, uploadFile, useGps, type Uploaded } from './util.tsx';
 
-export const TRACK = ['Not started', 'Road cut', 'Pipe laid', 'Back-filled', 'Restored', 'Approved'] as const;
-
-/** Where the work stands on the six-step track. */
-export function trackIndex(s: Card['stretch']) {
-  const st = s.status;
-  if (s.approval === 'approved') return 5;
-  if (st.restoration === 'done') return 4;
-  if (st.cutting === 'backfilled') return 3;
-  if (st.pipeline === 'laid') return 2;
-  if (st.cutting !== 'none' || st.pipeline === 'partly') return 1;
-  return 0;
-}
+/** Where the work stands on the stages of the works (Draft 9): 0 before digging … 7 finished. */
+export const trackIndex = (s: Card['stretch']) => stageIndex(s.stage);
+const LAST = STAGES.length - 1;
 
 export function StageTrack({ s }: { s: Card['stretch'] }) {
   const at = trackIndex(s);
   return (
     <ol className="wtrack" aria-label="Where the work stands">
-      {TRACK.map((t, i) => <li key={t} className={i < at || (i === at && at === 5) ? 'done' : i === at ? 'cur' : ''}><span>{i < at || (i === at && at === 5) ? '✓' : i + 1}</span>{t}</li>)}
+      {STAGES.map((t, i) => { const done = i < at || (i === at && at === LAST); return <li key={t.key} title={t.what} className={done ? 'done' : i === at ? 'cur' : ''}><span>{done ? '✓' : i === LAST ? '★' : i}</span>{t.short}</li>; })}
     </ol>
   );
 }
@@ -90,9 +81,9 @@ export function nextStep(card: Card, me: { id: string; role: string }) {
   const bad = items.find((i) => i.state === 'overdue' || i.state === 'not_complied') ?? items.find((i) => i.state === 'due');
   if (bad && card.can.record_compliance)
     return { tone: bad.state === 'due' ? 'due' : 'bad', title: `Record: ${bad.item.name}`, detail: bad.state_label + (bad.item.gate === 'block' ? ' · stops the next step until done' : ''), action: 'Record now', go: 'compliance' as Tab, focus: bad.item.key };
-  if (card.can.update && trackIndex(s) < 4) return { tone: 'ok', title: "Update today's progress", detail: 'Pipe laid, manholes, road state, with a photo', action: 'Update', go: 'update' as Tab, focus: '' };
+  if (card.can.update && trackIndex(s) < 6) return { tone: 'ok', title: "Update today's progress", detail: 'Pipe laid, manholes, road state, with a photo', action: 'Update', go: 'update' as Tab, focus: '' };
   if (bad) return { tone: 'due', title: `${items.filter((i) => ['overdue', 'due', 'not_complied'].includes(i.state)).length} compliance item(s) pending`, detail: 'For the field staff of this area', action: 'View', go: 'compliance' as Tab, focus: '' };
-  return { tone: 'ok', title: 'Nothing pending', detail: trackIndex(s) === 5 ? 'Work complete and approved' : 'Everything due so far is done', action: '', go: null as Tab | null, focus: '' };
+  return { tone: 'ok', title: 'Nothing pending', detail: trackIndex(s) === LAST ? 'Work complete and approved' : 'Everything due so far is done', action: '', go: null as Tab | null, focus: '' };
 }
 
 export function Figures({ card }: { card: Card }) {
@@ -121,12 +112,15 @@ export function QuickUpdate({ card, onSaved, onFull, onRecord, isCommissioner }:
   const [cutting, setCutting] = useState(s.status.cutting);
   const [restoration, setRestoration] = useState(s.status.restoration);
   const [roadType, setRoadType] = useState(s.status.road_type);
+  const [depth, setDepth] = useState<string>(s.status.trench_depth_m == null ? '' : String(s.status.trench_depth_m));
+  const [soil, setSoil] = useState(s.status.soil);
+  const [rolled, setRolled] = useState(!!s.status.rolled);
   const [note, setNote] = useState('');
   const [photos, setPhotos] = useState<Uploaded[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
   const { gps, state: gpsState } = useGps(true);
-  useEffect(() => { setAddM(0); setAddMh(0); setCutting(s.status.cutting); setRestoration(s.status.restoration); setRoadType(s.status.road_type); setPhotos([]); setNote(''); }, [s.version]);
+  useEffect(() => { setAddM(0); setAddMh(0); setCutting(s.status.cutting); setRestoration(s.status.restoration); setRoadType(s.status.road_type); setDepth(s.status.trench_depth_m == null ? '' : String(s.status.trench_depth_m)); setSoil(s.status.soil); setRolled(!!s.status.rolled); setPhotos([]); setNote(''); }, [s.version]);
   const next = useMemo(() => {
     const laid = Math.max(0, laid0 + addM);
     const raw: WorkStatus = {
@@ -137,10 +131,17 @@ export function QuickUpdate({ card, onSaved, onFull, onRecord, isCommissioner }:
       cutting,
       road_type: roadType,
       restoration: cutting === 'backfilled' ? restoration : 'not_due',
+      trench_depth_m: depth === '' ? null : Number(depth),
+      soil,
+      rolled,
     };
     return normaliseStatus(raw);
-  }, [addM, addMh, cutting, restoration, roadType, s]);
-  const check = useMemo(() => validateStatus(s.status, next, s, photos.length, s.approval), [next, photos.length, s]);
+  }, [addM, addMh, cutting, restoration, roadType, depth, soil, rolled, s]);
+  const recut = isRecut(s.status, next);
+  const check = useMemo(() => {
+    const c = validateStatus(s.status, next, s, photos.length, s.approval);
+    return recut && !note.trim() ? { ...c, errors: [...c.errors, 'This road was already restored: cutting it again is a re-cut. Write the reason in the remark.'] } : c;
+  }, [next, photos.length, s, recut, note]);
   const changed = JSON.stringify(next) !== JSON.stringify(normaliseStatus(s.status));
   // items on this work stretch that must be recorded before this change can be saved
   const blocking = changed ? card.compliance.stages.flatMap((st) => st.items).filter((i) => i.applies && i.item.gate === 'block'
@@ -177,6 +178,21 @@ export function QuickUpdate({ card, onSaved, onFull, onRecord, isCommissioner }:
         <span className="qlabel">The road now</span>
         <div className="qchips">{CUTTING.map((c) => <button key={c.key} className={cutting === c.key ? 'on' : ''} onClick={() => setCutting(c.key)}>{c.label}</button>)}</div>
       </div>
+      {cutting === 'trench_open' && (
+        <div className="qblock">
+          <span className="qlabel">Trench<small>depth and soil decide the deep-trench rules</small></span>
+          <div className="qtrench">
+            <label>Depth (m)<input type="number" inputMode="decimal" min={0} step="0.1" value={depth} onChange={(e) => setDepth(e.target.value)} /></label>
+            <label>Soil<select value={soil ?? ''} onChange={(e) => setSoil((e.target.value || null) as WorkStatus['soil'])}><option value="">Choose…</option>{SOILS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select></label>
+          </div>
+        </div>
+      )}
+      {cutting === 'backfilled' && (
+        <div className="qblock">
+          <span className="qlabel">Rolled<small>the back-fill rolled and the road left motorable</small></span>
+          <div className="qchips"><button className={rolled ? 'on' : ''} onClick={() => setRolled(!rolled)}>{rolled ? '✓ Rolled and motorable' : 'Mark rolled and motorable'}</button></div>
+        </div>
+      )}
       {cutting === 'backfilled' && (
         <div className="qblock">
           <span className="qlabel">Road restoration</span>

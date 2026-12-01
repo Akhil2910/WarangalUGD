@@ -112,7 +112,7 @@ await check('status and compliance work on a site stretch (blocking permission, 
   assert.equal((await insp.post(`/api/stretches/${SC}/compliance`, { item_key: 'permissions_valid', result: 'complied', reference: 'X-1', documents: [doc] })).statusCode, 200);
   const ok = await insp.post(`/api/stretches/${SC}/status`, { status: { ...EMPTY_STATUS, cutting: 'road_cut' }, version: 1, photos: [] });
   assert.equal(ok.statusCode, 200, ok.body);
-  assert.equal(ok.json().card.stretch.stage, 'in_progress');
+  assert.equal(ok.json().card.stretch.stage, 'dug');
   // per-reach item: the 300 mm pipe is one unit, the 200 mm pipe goes with "smaller ones together"
   const leak = ok.json().card.compliance.stages.flatMap((s: { items: unknown[] }) => s.items).find((i: { item: { key: string } }) => i.item.key === 'leak_test');
   assert.equal(leak.units.length, 2);
@@ -171,7 +171,7 @@ await check('map, search and the works list show the site network', async () => 
   assert.equal(m.manholes.features.length, 7);
   assert.equal(m.pipes.features.length, 3);
   assert.equal(m.stretches.features.length, 2);
-  assert.equal(m.stretches.features.find((f: { properties: { code: string } }) => f.properties.code === SC).properties.stage, 'in_progress');
+  assert.equal(m.stretches.features.find((f: { properties: { code: string } }) => f.properties.code === SC).properties.stage, 'dug');
   assert.ok(m.pipes.features.filter((f: { properties: { stretch: string } }) => f.properties.stretch).length >= 3);
   const s = (await viewer.get('/api/search/db?q=trial lane')).json().results;
   assert.ok(s.some((x: { label: string }) => x.label === SC));

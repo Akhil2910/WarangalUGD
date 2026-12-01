@@ -119,7 +119,7 @@ await check('status for all roads at once: each road its own history; stale vers
   const r = await insp.post(`/api/work-groups/${WS}/status`, { roads: [A, B, C], set: { cutting: 'road_cut' }, versions, note: 'Cutting started on all three' });
   assert.equal(r.statusCode, 200, r.body);
   const after = await cardOf();
-  assert.ok(after.roads.every((x: { stage: string }) => x.stage === 'in_progress'));
+  assert.ok(after.roads.every((x: { stage: string }) => x.stage === 'dug'));
   const h = (await insp.get(`/api/stretches/${B}/history`)).json().history[0];
   assert.equal(h.kind, 'status');
   assert.match(h.note, /WS-0001: Cutting started/);

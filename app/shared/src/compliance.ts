@@ -8,15 +8,15 @@
 import type { WorkStatus } from './status.ts';
 
 export const COMPLIANCE_STAGES = [
-  { key: 'before_cutting', no: 1, label: 'Before road cutting', dueWhen: 'Road cutting or pipe work is first recorded', guards: 'Opening the road (road cut / trench open)' },
-  { key: 'trench_open', no: 2, label: 'While the trench is open', dueWhen: 'Road is cut or trench is open (ends when back-filled)', guards: 'Marking the trench back-filled' },
-  { key: 'pipe_laying', no: 3, label: 'During pipe laying', dueWhen: 'Pipeline is partly laid or laid', guards: 'Marking the pipeline Laid' },
-  { key: 'after_pipe_laying', no: 4, label: 'After pipe laying', dueWhen: 'Pipeline is marked Laid', guards: 'Marking the trench back-filled' },
+  { key: 'before_cutting', no: 1, label: 'Before digging', dueWhen: 'Road cutting or pipe work is first recorded', guards: 'Opening the road (road cut / trench open)' },
+  { key: 'trench_open', no: 2, label: 'Dug and trench open', dueWhen: 'Road is cut or trench is open (ends when back-filled)', guards: 'Marking the trench back-filled' },
+  { key: 'pipe_laying', no: 3, label: 'While the pipe is laid', dueWhen: 'Pipeline is partly laid or laid', guards: 'Marking the pipeline Laid' },
+  { key: 'after_pipe_laying', no: 4, label: 'Pipe laid', dueWhen: 'Pipeline is marked Laid', guards: 'Marking the trench back-filled' },
   { key: 'before_backfill', no: 5, label: 'Before back-fill', dueWhen: 'Pipeline Laid, or trench back-filled', guards: 'Marking the trench back-filled' },
-  { key: 'after_backfill', no: 6, label: 'After back-fill', dueWhen: 'Trench is back-filled', guards: 'Starting or finishing road restoration' },
-  { key: 'before_restoration', no: 7, label: 'Before restoration', dueWhen: 'Trench back-filled, or restoration started', guards: 'Starting or finishing road restoration' },
-  { key: 'after_restoration', no: 8, label: 'After restoration', dueWhen: 'Road restoration marked done', guards: 'Approving the restoration' },
-  { key: 'at_completion', no: 9, label: 'At completion', dueWhen: 'Road restoration marked done', guards: 'Nothing is stopped; counts in the score' },
+  { key: 'after_backfill', no: 6, label: 'Back-filled', dueWhen: 'Trench is back-filled', guards: 'Starting or finishing road restoration' },
+  { key: 'before_restoration', no: 7, label: 'Before the road is laid', dueWhen: 'Trench back-filled, or restoration started', guards: 'Starting or finishing road restoration' },
+  { key: 'after_restoration', no: 8, label: 'Road laid', dueWhen: 'Road restoration marked done', guards: 'Approving the restoration' },
+  { key: 'at_completion', no: 9, label: 'After the road is laid', dueWhen: 'Road restoration marked done', guards: 'Nothing is stopped; counts in the score' },
 ] as const;
 export type ComplianceStage = (typeof COMPLIANCE_STAGES)[number]['key'];
 export const complianceStage = (k: string) => COMPLIANCE_STAGES.find((s) => s.key === k)!;

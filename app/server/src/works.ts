@@ -11,7 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { projectGates } from './project.ts';
 import {
-  CUTTING, MOTORABILITY, PIPELINE, RESTORATION, ROAD_TYPES, ROLE_RANK, COMPLIANCE_STAGES, COMPLIANCE_CATEGORIES, EVIDENCE_KINDS,
+  CUTTING, EMPTY_STATUS, isRecut, MOTORABILITY, PIPELINE, RESTORATION, ROAD_TYPES, ROLE_RANK, SOILS, COMPLIANCE_STAGES, COMPLIANCE_CATEGORIES, EVIDENCE_KINDS,
   deriveStage, evaluateItem, gatesHit, itemUnits, nextApproval, normaliseStatus, passes, statusBadges, statusChanges, statusTags,
   summarise, updateMilestones, validateStatus, UNIT_STATE_LABEL, APPROVAL,
   type ComplianceItem, type ComplianceRecord, type Milestones, type WorkStatus, type Approval, type StretchForCompliance,
@@ -62,7 +62,8 @@ export async function recordsFor(q: Q, code: string): Promise<(ComplianceRecord 
 export async function loadStretch(q: Q, code: string, lock = false): Promise<StretchRow> {
   const rows = await q<StretchRow>(`SELECT * FROM stretches WHERE code = $1 AND ulb_id = ${U()} AND deleted_at IS NULL AND NOT hidden ${lock ? 'FOR UPDATE' : ''}`, [code]);
   if (!rows.length) throw new HttpError(404, `Road stretch ${code} not found.`);
-  return rows[0];
+  // stretches saved before a status field existed get its default
+  return { ...rows[0], status: { ...EMPTY_STATUS, ...(rows[0].status ?? {}) } };
 }
 
 export function inArea(u: SessionUser, st: { admin_zone: string; ward: number }) {
@@ -187,6 +188,8 @@ export const statusSchema = z.object({
   motorability: z.enum(keys(MOTORABILITY)),
   taps_broken: count, taps_restored: count, leaks: count, leaks_fixed: count, drain_clogged: z.boolean(),
   stagnation: z.boolean(), potholes: z.boolean(), uneven_backfill: z.boolean(),
+  trench_depth_m: z.number().min(0).max(100).nullable().default(null), soil: z.enum(keys(SOILS)).nullable().default(null),
+  rolled: z.boolean().default(false), recuts: z.number().int().min(0).max(1000).default(0),
 });
 export const uuidList = z.array(z.string().uuid()).max(20).default([]);
 const statusBody = z.object({
@@ -246,7 +249,10 @@ export async function saveStatus(t: Q, u: SessionUser, code: string, raw: WorkSt
   if (!can(u, st).update) throw new HttpError(403, `${code}: you cannot update road stretches outside your area.`);
   if (o.version !== undefined && o.version !== st.version) throw new HttpError(409, 'Someone else updated this stretch after you opened it. Close and open it again to see the latest status.', 'CONFLICT');
   const prev = st.status;
-  const next = normaliseStatus(raw);
+  const next = normaliseStatus({ ...EMPTY_STATUS, ...raw });
+  // re-cuts are counted here, not taken from the form; cutting a finished road again needs a reason
+  next.recuts = prev.recuts + (isRecut(prev, next) ? 1 : 0);
+  if (isRecut(prev, next) && !o.note?.trim()) throw new HttpError(400, 'This road was already restored: cutting it again is a re-cut. Give the reason in the note.', 'VALIDATION');
   const changes = statusChanges(prev, next);
   if (!changes.length) throw new HttpError(400, 'Nothing has changed.', 'NO_CHANGE');
   const check = validateStatus(prev, next, st, o.photos.length, st.approval);
