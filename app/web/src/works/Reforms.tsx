@@ -1,8 +1,9 @@
-/** Reforms: the 12 reforms as cards, each with its indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
-import { useEffect, useState } from 'react';
+/** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
+import { useEffect, useMemo, useState } from 'react';
 import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, ROLE_LABEL, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
+import { Icon } from '../ui.tsx';
 import { fmtTime, uploadFile, type Uploaded } from './util.tsx';
 
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
@@ -18,68 +19,132 @@ const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
 const pct = (a: number | null, b: number | null) => (a !== null && b ? `${Math.round((a / b) * 1000) / 10}%` : null);
 
+/** Where a report is in the chain: the step it waits at (0 PIU … 3 PDMC, 4 done). */
+const STEP_AT: Record<PeriodStatus, number> = { not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
+const SHORT = ['PIU', 'PMU', 'Comm.', 'PDMC'];
+type Stage = 'all' | 'mine' | 0 | 1 | 2 | 3 | 4;
+const STAGES: { key: 0 | 1 | 2 | 3 | 4; title: string; who: string }[] = [
+  { key: 0, title: 'To report', who: 'PIU Officer · Level 1' },
+  { key: 1, title: 'Super check', who: 'PMU Officer' },
+  { key: 2, title: 'Approval', who: 'Commissioner' },
+  { key: 3, title: 'Review', who: 'PDMC' },
+  { key: 4, title: 'Done', who: 'Reviewed by PDMC' },
+];
+const needsMe = (i: Ind) => i.periods.some((p) => p.report?.can_act || (p.status === 'returned' && p.can_report));
+
 export function ReformsPage({ focus, onChanged }: { focus?: { code: string; period?: string } | null; onChanged: () => void }) {
   const [data, setData] = useState<{ reforms: Reform[] } | null>(null);
   const [open, setOpen] = useState<{ code: string; period?: string } | null>(focus ?? null);
   const [tick, setTick] = useState(0);
+  const [stage, setStage] = useState<Stage>('all');
+  const [q, setQ] = useState('');
   useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); }, [tick]);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
+  const all = useMemo(() => (data?.reforms ?? []).flatMap((r) => r.indicators), [data]);
   if (!data) return <p className="muted" style={{ padding: 16 }}>Loading…</p>;
-  const all = data.reforms.flatMap((r) => r.indicators);
   const sel = open ? all.find((i) => i.code === open.code) : null;
   const reformOf = (code: string) => data.reforms.find((r) => r.indicators.some((i) => i.code === code))!;
+  const at = (n: number) => all.filter((i) => STEP_AT[i.status] === n);
+  const mine = all.filter(needsMe).length;
+  const text = q.trim().toLowerCase();
+  const keep = (r: Reform, i: Ind) =>
+    (stage === 'all' || (stage === 'mine' ? needsMe(i) : STEP_AT[i.status] === stage)) &&
+    (!text || `${i.code} ${i.name} ${r.code} ${r.title}`.toLowerCase().includes(text));
+  const filtering = stage !== 'all' || !!text;
+  const shown = data.reforms.map((r) => ({ r, inds: r.indicators.filter((i) => keep(r, i)) }))
+    .filter(({ r, inds }) => inds.length > 0 || !filtering || (stage === 'all' && `${r.code} ${r.title}`.toLowerCase().includes(text)));
+  const done = at(4);
   return (
-    <div className="rf">
-      <div className="rf-head">
+    <div className="page"><div className="rf">
+      <div className="rf-top">
         <div>
           <h2>Reforms</h2>
-          <p className="muted small">12 reforms and their indicators. Each report passes through four people:</p>
+          <p className="muted small">{data.reforms.length} reforms · {all.length} indicators · each report is checked by four people in turn</p>
         </div>
-        <ol className="rf-chain">
-          {REFORM_STEPS.map((s, i) => <li key={s.key}><b>{s.label}</b><span>{i === 0 ? 'Reports (Level 1)' : s.role}</span></li>)}
-        </ol>
+        <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform or indicator" /></label>
       </div>
-      <div className="rf-grid">
-        {data.reforms.map((r) => (
-          <section key={r.code} className="rf-card">
-            <header>
-              <span className="rf-code">{r.code}</span>
-              <div className="grow"><h3>{r.title}</h3><p>{r.summary}</p></div>
-            </header>
-            {r.indicators.length > 0 ? (
-              <>
-                <div className="rf-counts">
-                  <span><b>{r.counts.total}</b> indicator{r.counts.total === 1 ? '' : 's'}</span>
-                  {r.counts.passed > 0 && <span className="ok-t"><b>{r.counts.passed}</b> passed</span>}
-                  {r.counts.failed > 0 && <span className="bad-t"><b>{r.counts.failed}</b> failed</span>}
-                  {r.counts.waiting > 0 && <span className="wait-t"><b>{r.counts.waiting}</b> in approval</span>}
-                  {r.counts.returned > 0 && <span className="bad-t"><b>{r.counts.returned}</b> returned</span>}
-                  {r.counts.not_reported > 0 && <span className="muted"><b>{r.counts.not_reported}</b> not reported</span>}
-                </div>
-                <ul className="rf-inds">
-                  {r.indicators.map((i) => (
-                    <li key={i.code}>
-                      <button onClick={() => setOpen({ code: i.code })}>
-                        <span className="rf-icode">{i.code}</span>
-                        <span className="grow">
-                          <span className="rf-iname">{i.name}</span>
-                          <span className="muted small">{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
-                          <span className="rf-chips">
-                            {i.result && i.status !== 'returned' && <span className={resChip(i.result)}>{REFORM_RESULT[i.result]}</span>}
-                            <span className={chip(i.status)}>{i.status_label}</span>
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : <p className="muted small rf-none">No indicators in the list for this reform yet.</p>}
-          </section>
-        ))}
+
+      <div className="rf-flow" role="group" aria-label="Where the reports are">
+        {STAGES.map((s) => {
+          const n = at(s.key).length;
+          const ret = s.key === 0 ? at(0).filter((i) => i.status === 'returned').length : 0;
+          return (
+            <button key={s.key} className={`rf-stage s${s.key} ${stage === s.key ? 'on' : ''}`} onClick={() => setStage(stage === s.key ? 'all' : s.key)} aria-pressed={stage === s.key}>
+              <span className="rf-stage-n">{n}</span>
+              <span className="rf-stage-t">{s.title}</span>
+              <span className="rf-stage-w">{s.who}</span>
+              {s.key === 0 && ret > 0 && <span className="rf-stage-x bad-t">{ret} returned</span>}
+              {s.key === 4 && n > 0 && <span className="rf-stage-x">{done.filter((i) => i.result === 'pass').length} pass · {done.filter((i) => i.result === 'fail').length} fail</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="rf-filters">
+        <button className={stage === 'all' ? 'on' : ''} onClick={() => setStage('all')}>All indicators</button>
+        <button className={stage === 'mine' ? 'on' : ''} onClick={() => setStage('mine')}>Needs my action{mine > 0 && <b className="count">{mine}</b>}</button>
+        {filtering && <button className="link" onClick={() => { setStage('all'); setQ(''); }}>Clear filter</button>}
+      </div>
+
+      <div className="rf-list">
+        {!shown.length && <p className="muted rf-empty">Nothing matches.</p>}
+        {shown.map(({ r, inds }) => {
+          const total = r.indicators.length;
+          const ret = r.indicators.filter((i) => i.status === 'returned').length;
+          const seg = [4, 3, 2, 1, 0].map((k) => ({ k, n: r.indicators.filter((i) => STEP_AT[i.status] === k && i.status !== 'returned').length }));
+          return (
+            <section key={r.code} className={`rf-row ${total ? '' : 'rf-none-row'}`}>
+              <div className="rf-side">
+                <div className="rf-side-top"><span className="rf-code">{r.code}</span><h3>{r.title}</h3></div>
+                <p>{r.summary}</p>
+                {total > 0 && (
+                  <>
+                    <div className="rf-bar" aria-hidden="true">
+                      {seg.filter((s) => s.n).map((s) => <span key={s.k} className={`b${s.k}`} style={{ flexGrow: s.n }} />)}
+                      {ret > 0 && <span className="bret" style={{ flexGrow: ret }} />}
+                    </div>
+                    <div className="rf-side-foot small">
+                      <span><b>{r.counts.reviewed}</b> of {total} done</span>
+                      {r.counts.waiting > 0 && <span className="wait-t">{r.counts.waiting} in approval</span>}
+                      {ret > 0 && <span className="bad-t">{ret} returned</span>}
+                      {r.counts.not_reported > 0 && <span className="muted">{r.counts.not_reported} to report</span>}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="rf-main">
+                {total === 0 && <div className="rf-noind">No indicators in the list for this reform yet.</div>}
+                {inds.map((i) => {
+                  const k = STEP_AT[i.status];
+                  const obs = i.status === 'reviewed' && i.periods.find((p) => p.report)?.report?.observation;
+                  return (
+                    <button key={i.code} className={`rf-ind ${needsMe(i) ? 'mine' : ''}`} onClick={() => setOpen({ code: i.code })}>
+                      <span className="rf-icode">{i.code}</span>
+                      <span className="rf-iwhat">
+                        <span className="rf-iname">{i.name}</span>
+                        <span className="muted small">{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
+                      </span>
+                      <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{i.result === 'na' ? 'N/A' : REFORM_RESULT[i.result]}</span> : null}</span>
+                      <span className="rf-steps" title={i.status_label} aria-label={i.status_label}>
+                        {SHORT.map((s, n) => {
+                          const cls = n < k ? 'done' : n === k ? (i.status === 'returned' ? 'back' : i.status === 'not_reported' ? 'due' : 'now') : '';
+                          return <span key={s} className={`rf-dot ${cls}`}><i>{n < k ? '✓' : ''}</i>{s}</span>;
+                        })}
+                      </span>
+                      <span className="rf-istat">
+                        <span className={chip(i.status)}>{obs ? 'Reviewed · observations' : i.status_label}</span>
+                        {needsMe(i) && <span className="rf-yours">Your turn</span>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
       </div>
       {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onClose={() => setOpen(null)} onDone={() => { setTick((t) => t + 1); onChanged(); }} />}
-    </div>
+    </div></div>
   );
 }
 
