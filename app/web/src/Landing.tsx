@@ -5,8 +5,6 @@
 import type { ReactNode } from 'react';
 import { LandingBg } from './LandingBg.tsx';
 
-/** Background design: the corridor network (default) or the satellite image (?bg=satellite), for comparing. */
-const BG: 'corridor' | 'satellite' = new URLSearchParams(location.search).get('bg') === 'satellite' ? 'satellite' : 'corridor';
 /** The NIUM logo, served from web/public; hidden if the file is missing. */
 const NIUM_LOGO = '/nium-logo.png';
 
@@ -36,7 +34,7 @@ const PROJECTS: Project[] = [
   },
   {
     key: 'utility', name: 'Geo-Spatial Digitalization of Utility Mapping', place: 'Utilities', live: false,
-    text: 'Digital, map-based records of the city’s utilities — water, power, telecom and drainage lines.',
+    text: 'Digital, map-based records of utilities — water, power, telecom and drainage lines — for the Urban Local Bodies.',
     icon: I('M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z'),
   },
   {
@@ -57,7 +55,7 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
   const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   return (
     <div className="ld">
-      <LandingBg variant={BG} />
+      <LandingBg />
 
       <header className="ld-nav">
         <div className="ld-brand">
@@ -76,19 +74,14 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
 
       <main>
         <section className="ld-hero">
-          <span className="ld-pill"><i />One system · six projects</span>
-          <h1>Every project, every site,<br /><span>monitored for compliance.</span></h1>
-          <p>The Compliance Monitoring System brings the city’s flagship projects onto one platform — work recorded with evidence in the field, checked and approved by the right people, and measured against the reforms each project has committed to.</p>
+          <span className="ld-pill"><i />Urban Local Bodies of Telangana · one platform</span>
+          <h1>Every project, every ULB,<br /><span>monitored for compliance.</span></h1>
+          <p>The Compliance Monitoring System brings urban projects across the Urban Local Bodies of Telangana onto one platform — work recorded with evidence in the field, checked and approved by the right people, and measured against the reforms each project has committed to.</p>
           <div className="ld-cta">
             <button className="ld-btn primary" onClick={onSignIn}>Open Warangal UGD Tracker <span aria-hidden>→</span></button>
             <button className="ld-btn ghost" onClick={() => go('ld-projects')}>Explore the projects</button>
           </div>
-          <dl className="ld-stats">
-            <div><dt>6</dt><dd>Projects</dd></div>
-            <div><dt>3</dt><dd>Cities in the corridor</dd></div>
-            <div><dt>4</dt><dd>Steps of verification</dd></div>
-            <div><dt>12</dt><dd>Reforms tracked in UGD</dd></div>
-          </dl>
+          <div className="ld-trust"><span>Evidence from the field</span><span>Four-step verification</span><span>Reform indicators</span></div>
         </section>
 
         <section className="ld-sec" id="ld-projects">
@@ -125,7 +118,6 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
         <img className="ld-nium foot" src={NIUM_LOGO} alt="NIUM" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
         <span>Compliance Monitoring System</span>
         <a href="/g/status">Citizen complaint status</a>
-        {BG === 'satellite' && <span className="ld-credit">Background: Sentinel-2 cloudless 2016 by EOX (Copernicus data)</span>}
       </footer>
     </div>
   );
