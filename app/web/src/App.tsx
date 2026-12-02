@@ -5,6 +5,7 @@ import { MapView } from './MapView.tsx';
 import { setPerms } from './perm.ts';
 import { useFontSize } from './ui.tsx';
 import { PublicGrievance, PublicStatus } from './Public.tsx';
+import { Landing } from './Landing.tsx';
 
 /** Citizens' pages (/g/...) need no account; everything else is the staff app. */
 export function App() {
@@ -16,6 +17,13 @@ export function App() {
 function StaffApp() {
   useFontSize(); // applies the remembered text size
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  // signed out: the landing page first; #signin (or its button) opens the sign-in
+  const [signin, setSignin] = useState(() => location.hash === '#signin');
+  useEffect(() => {
+    const f = () => setSignin(location.hash === '#signin');
+    window.addEventListener('hashchange', f);
+    return () => window.removeEventListener('hashchange', f);
+  }, []);
   const refresh = () =>
     api<{ user?: User }>('/api/auth/me')
       .then((r) => { setPerms(r.user?.perms); setUser(r.user ?? null); })
@@ -25,7 +33,9 @@ function StaffApp() {
   }, []);
 
   if (user === undefined) return <div className="center muted">Loading…</div>;
-  if (!user) return <SignIn onDone={refresh} />;
+  if (!user) return signin
+    ? <SignIn onDone={() => { history.replaceState(null, '', location.pathname); refresh(); }} onBack={() => { location.hash = ''; setSignin(false); }} />
+    : <Landing onSignIn={() => { location.hash = 'signin'; setSignin(true); }} />;
   if (user.must_change_password) return <ChangePassword user={user} onDone={refresh} />;
   // old full-page links (/stretch/<code>) open the map with that work stretch's pop-up
   const page = /^\/stretch\/([A-Za-z0-9-]{3,20})$/.exec(location.pathname);
@@ -44,7 +54,7 @@ function StaffApp() {
   );
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+function SignIn({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -104,6 +114,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
         </form>
       </main>
       <footer className="login-foot">
+        <button type="button" className="login-back" onClick={onBack}>← All projects</button>
         <a href="/g/status">Citizen complaint status</a>
         <span>Background: Sentinel-2 cloudless 2016 by EOX (Copernicus data)</span>
       </footer>

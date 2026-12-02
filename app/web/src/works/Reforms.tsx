@@ -32,6 +32,40 @@ const STAGES: { key: 0 | 1 | 2 | 3 | 4; title: string; who: string }[] = [
   { key: 4, title: 'Done', who: 'Reviewed by PDMC' },
 ];
 const needsMe = (i: Ind) => i.periods.some((p) => p.report?.can_act || (p.status === 'returned' && p.can_report));
+const n0 = (n: number) => n.toLocaleString('en-IN');
+const wsum = (rows: WorkSum[], k: keyof WorkSum) => rows.reduce((a, w) => a + (w[k] as number), 0);
+const workCodes = (r: Reform) => [...new Set(r.work.map((w) => w.code))];
+
+/** How a reform stands, for its card: the most pressing thing first. */
+function standing(r: Reform, mine: number): { tone: 'bad' | 'due' | 'wait' | 'ok' | 'none'; label: string } {
+  const wRet = wsum(r.work, 'returned');
+  if (!r.indicators.length && !r.work.length) return { tone: 'none', label: 'No indicators yet' };
+  if (r.counts.returned + wRet) return { tone: 'bad', label: `${r.counts.returned + wRet} returned` };
+  if (mine) return { tone: 'due', label: `${mine} need your action` };
+  const wChain = wsum(r.work, 'submitted') + wsum(r.work, 'checked_n') + wsum(r.work, 'approved');
+  if (r.counts.waiting + wChain) return { tone: 'wait', label: `${r.counts.waiting + wChain} in approval` };
+  if (r.indicators.length && r.counts.reviewed === r.indicators.length) return { tone: 'ok', label: 'All reviewed' };
+  return { tone: 'due', label: 'To report' };
+}
+
+/** Share done: project indicators reviewed; for a reform with only work indicators, the share of due stretch checks reported. */
+function progress(r: Reform) {
+  if (r.indicators.length) return { v: r.counts.reviewed / r.indicators.length, label: `${r.counts.reviewed}/${r.indicators.length} reviewed` };
+  const due = wsum(r.work, 'due');
+  if (!due) return { v: 0, label: r.work.length ? 'Nothing due yet' : '—' };
+  return { v: (due - wsum(r.work, 'to_report')) / due, label: `${n0(due - wsum(r.work, 'to_report'))}/${n0(due)} checks reported` };
+}
+
+function Ring({ v, tone }: { v: number; tone: string }) {
+  const R = 22, C = 2 * Math.PI * R;
+  return (
+    <svg className={`rf-ring ${tone}`} viewBox="0 0 56 56" aria-hidden>
+      <circle cx="28" cy="28" r={R} className="trk" />
+      <circle cx="28" cy="28" r={R} className="val" strokeDasharray={`${C * Math.max(0, Math.min(1, v))} ${C}`} transform="rotate(-90 28 28)" />
+      <text x="28" y="32" textAnchor="middle">{Math.round(v * 100)}%</text>
+    </svg>
+  );
+}
 
 export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus?: { code: string; period?: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void }) {
   const [data, setData] = useState<{ reforms: Reform[] } | null>(null);
@@ -39,6 +73,7 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
   const [tick, setTick] = useState(0);
   const [stage, setStage] = useState<Stage>('all');
   const [q, setQ] = useState('');
+  const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); }, [tick]);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
   const all = useMemo(() => (data?.reforms ?? []).flatMap((r) => r.indicators), [data]);
@@ -47,142 +82,182 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
   const reformOf = (code: string) => data.reforms.find((r) => r.indicators.some((i) => i.code === code))!;
   const at = (n: number) => all.filter((i) => STEP_AT[i.status] === n);
   const mine = all.filter(needsMe).length;
+  const work = data.reforms.flatMap((r) => r.work);
+  const wChain = wsum(work, 'submitted') + wsum(work, 'checked_n') + wsum(work, 'approved');
+  const passed = data.reforms.reduce((a, r) => a + r.counts.passed, 0) + wsum(work, 'passed');
+  const failed = data.reforms.reduce((a, r) => a + r.counts.failed, 0) + wsum(work, 'failed');
   const text = q.trim().toLowerCase();
-  const keep = (r: Reform, i: Ind) =>
-    (stage === 'all' || (stage === 'mine' ? needsMe(i) : STEP_AT[i.status] === stage)) &&
-    (!text || `${i.code} ${i.name} ${r.code} ${r.title}`.toLowerCase().includes(text));
-  const filtering = stage !== 'all' || !!text;
-  const shown = data.reforms.map((r) => ({ r, inds: r.indicators.filter((i) => keep(r, i)) }))
-    .filter(({ r, inds }) => inds.length > 0 || !filtering || (stage === 'all' && `${r.code} ${r.title}`.toLowerCase().includes(text)));
+  const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.code} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
+  const detail = pick ? data.reforms.find((r) => r.code === pick) ?? null : null;
+  const idx = detail ? data.reforms.indexOf(detail) : -1;
   const done = at(4);
+  const listMode = stage !== 'all';
+  const listed = listMode ? data.reforms.flatMap((r) => r.indicators.filter((i) => (stage === 'mine' ? needsMe(i) : STEP_AT[i.status] === stage)).map((i) => ({ r, i }))) : [];
+  const done_ = () => { setTick((t) => t + 1); onChanged(); };
+
   return (
-    <div className="page"><div className="rf">
-      <div className="rf-top">
-        <div>
-          <h2>Reforms</h2>
-          <p className="muted small">{data.reforms.length} reforms · {all.length} project indicators · {data.reforms.reduce((a, r) => a + new Set(r.work.map((w) => w.code)).size, 0)} work indicators on the work stretches · each report is checked by four people in turn</p>
+    <div className="page"><div className="rf rf3">
+      <header className="rf-hero">
+        <div className="rf-hero-top">
+          <div>
+            <span className="rf-kicker">Reform monitoring</span>
+            <h2>Reforms</h2>
+            <p>{data.reforms.length} reforms, tracked through project indicators reported each period and work indicators checked on every work stretch. Each report passes PIU Officer → PMU Officer → Commissioner → PDMC.</p>
+          </div>
+          <div className="rf-hero-btns">
+            <button className="rf-hbtn" onClick={() => onOpenWork({})}><Icon name="works" size={16} /> Work-indicator reports</button>
+            <button className="rf-hbtn" onClick={onMasters}><Icon name="admin" size={16} /> Masters</button>
+          </div>
         </div>
-        <div className="rf-top-btns">
-          <button className="btn" onClick={() => onOpenWork({})}><Icon name="works" size={16} /> Work-indicator reports</button>
-          <button className="btn" onClick={onMasters}><Icon name="admin" size={16} /> Masters</button>
+        <div className="rf-kpis">
+          <div className="rf-kpi"><b>{data.reforms.length}</b><span>Reforms</span></div>
+          <div className="rf-kpi"><b>{all.length}</b><span>Project indicators</span></div>
+          <div className="rf-kpi"><b>{new Set(work.map((w) => w.code)).size}</b><span>Work indicators · {work.length} stage checks</span></div>
+          <div className="rf-kpi"><b>{passed + failed ? `${Math.round((passed / (passed + failed)) * 100)}%` : '—'}</b><span>Pass rate · {passed} pass, {failed} fail (approved)</span></div>
+          <div className="rf-kpi"><b>{n0(r0(data.reforms) + wChain)}</b><span>Awaiting a step in the chain</span></div>
+          <button className={`rf-kpi act ${mine ? 'hot' : ''}`} onClick={() => { setPick(null); setStage(stage === 'mine' ? 'all' : 'mine'); }}><b>{mine}</b><span>Need my action ›</span></button>
         </div>
-        <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform or indicator" /></label>
-      </div>
+      </header>
 
-      <div className="rf-flow" role="group" aria-label="Where the reports are">
-        {STAGES.map((s) => {
-          const n = at(s.key).length;
-          const ret = s.key === 0 ? at(0).filter((i) => i.status === 'returned').length : 0;
-          return (
-            <button key={s.key} className={`rf-stage s${s.key} ${stage === s.key ? 'on' : ''}`} onClick={() => setStage(stage === s.key ? 'all' : s.key)} aria-pressed={stage === s.key}>
-              <span className="rf-stage-n">{n}</span>
-              <span className="rf-stage-t">{s.title}</span>
-              <span className="rf-stage-w">{s.who}</span>
-              {s.key === 0 && ret > 0 && <span className="rf-stage-x bad-t">{ret} returned</span>}
-              {s.key === 4 && n > 0 && <span className="rf-stage-x">{done.filter((i) => i.result === 'pass').length} pass · {done.filter((i) => i.result === 'fail').length} fail</span>}
-            </button>
-          );
-        })}
-      </div>
+      <section className="rf-pipe" aria-label="Where the project-indicator reports are">
+        <div className="rf-sec-h"><h3>Report pipeline</h3><span className="muted small">Project indicators · select a step to list what is there</span></div>
+        <div className="rf-pipe-row">
+          {STAGES.map((s) => {
+            const n = at(s.key).length;
+            const ret = s.key === 0 ? at(0).filter((i) => i.status === 'returned').length : 0;
+            return (
+              <button key={s.key} className={`rf-pstep s${s.key} ${stage === s.key ? 'on' : ''}`} onClick={() => { setPick(null); setStage(stage === s.key ? 'all' : s.key); }} aria-pressed={stage === s.key}>
+                <span className="rf-pstep-n">{n}</span>
+                <span className="rf-pstep-t">{s.title}</span>
+                <span className="rf-pstep-w">{s.who}</span>
+                {s.key === 0 && ret > 0 && <span className="rf-pstep-x bad-t">{ret} returned</span>}
+                {s.key === 4 && n > 0 && <span className="rf-pstep-x">{done.filter((i) => i.result === 'pass').length} pass · {done.filter((i) => i.result === 'fail').length} fail</span>}
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-      <div className="rf-filters">
-        <button className={stage === 'all' ? 'on' : ''} onClick={() => setStage('all')}>All indicators</button>
-        <button className={stage === 'mine' ? 'on' : ''} onClick={() => setStage('mine')}>Needs my action{mine > 0 && <b className="count">{mine}</b>}</button>
-        {filtering && <button className="link" onClick={() => { setStage('all'); setQ(''); }}>Clear filter</button>}
-      </div>
-
-      <div className="rf-list">
-        {!shown.length && <p className="muted rf-empty">Nothing matches.</p>}
-        {shown.map(({ r, inds }) => {
-          const total = r.indicators.length;
-          const ret = r.indicators.filter((i) => i.status === 'returned').length;
-          const seg = [4, 3, 2, 1, 0].map((k) => ({ k, n: r.indicators.filter((i) => STEP_AT[i.status] === k && i.status !== 'returned').length }));
-          return (
-            <section key={r.code} className={`rf-row ${total || r.work.length ? '' : 'rf-none-row'}`}>
-              <div className="rf-side">
-                <div className="rf-side-top"><span className="rf-code">{r.code}</span><h3>{r.title}</h3></div>
-                <p>{r.summary}</p>
-                {total > 0 && (
-                  <>
-                    <div className="rf-bar" aria-hidden="true">
-                      {seg.filter((s) => s.n).map((s) => <span key={s.k} className={`b${s.k}`} style={{ flexGrow: s.n }} />)}
-                      {ret > 0 && <span className="bret" style={{ flexGrow: ret }} />}
-                    </div>
-                    <div className="rf-side-foot small">
-                      <span><b>{r.counts.reviewed}</b> of {total} done</span>
-                      {r.counts.waiting > 0 && <span className="wait-t">{r.counts.waiting} in approval</span>}
-                      {ret > 0 && <span className="bad-t">{ret} returned</span>}
-                      {r.counts.not_reported > 0 && <span className="muted">{r.counts.not_reported} to report</span>}
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="rf-main">
-                {total === 0 && !r.work.length && <div className="rf-noind">No indicators in the list for this reform yet.</div>}
-                {total > 0 && r.work.length > 0 && <div className="rf-sub">Project indicators <span className="muted">· reported for the whole project</span></div>}
-                {inds.map((i) => {
-                  const k = STEP_AT[i.status];
-                  const obs = i.status === 'reviewed' && i.periods.find((p) => p.report)?.report?.observation;
-                  return (
-                    <button key={i.code} className={`rf-ind ${needsMe(i) ? 'mine' : ''}`} onClick={() => setOpen({ code: i.code })}>
-                      <span className="rf-icode">{i.code}</span>
-                      <span className="rf-iwhat">
-                        <span className="rf-iname">{i.name}</span>
-                        <span className="muted small">{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
-                      </span>
-                      <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{i.result === 'na' ? 'N/A' : REFORM_RESULT[i.result]}</span> : null}</span>
-                      <span className="rf-steps" title={i.status_label} aria-label={i.status_label}>
-                        {SHORT.map((s, n) => {
-                          const cls = n < k ? 'done' : n === k ? (i.status === 'returned' ? 'back' : i.status === 'not_reported' ? 'due' : 'now') : '';
-                          return <span key={s} className={`rf-dot ${cls}`}><i>{n < k ? '✓' : ''}</i>{s}</span>;
-                        })}
-                      </span>
-                      <span className="rf-istat">
-                        <span className={chip(i.status)}>{obs ? 'Reviewed · observations' : i.status_label}</span>
-                        {needsMe(i) && <span className="rf-yours">Your turn</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-                {r.work.length > 0 && stage === 'all' && <WorkRows rows={r.work.filter((w) => !text || `${w.code} ${w.name} ${r.code} ${r.title}`.toLowerCase().includes(text))} onOpen={onOpenWork} />}
-              </div>
-            </section>
-          );
-        })}
-      </div>
-      {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onClose={() => setOpen(null)} onDone={() => { setTick((t) => t + 1); onChanged(); }} />}
+      {listMode ? (
+        <section className="rf-panel">
+          <div className="rf-panel-h">
+            <div><h3>{stage === 'mine' ? 'Needs my action' : `${STAGES[stage].title}`}</h3><span className="muted small">{listed.length} project indicator{listed.length === 1 ? '' : 's'}{stage !== 'mine' ? ` · ${STAGES[stage].who}` : ''}</span></div>
+            <button className="btn" onClick={() => setStage('all')}>‹ All reforms</button>
+          </div>
+          {!listed.length ? <p className="muted rf-empty">Nothing here right now.</p> : listed.map(({ r, i }) => <IndRow key={i.code} i={i} reform={r} onOpen={() => setOpen({ code: i.code })} />)}
+          {stage === 'mine' && <p className="muted small rf-note">Work-indicator reports waiting for you are on the <button className="link" onClick={() => onOpenWork({})}>Work-indicator reports</button> page.</p>}
+        </section>
+      ) : detail ? (
+        <section className="rf-panel rf-detail">
+          <div className="rf-crumbs">
+            <button className="link" onClick={() => setPick(null)}>Reforms</button><span>/</span><b>{detail.code}</b>
+            <span className="grow" />
+            <button className="btn" disabled={idx <= 0} onClick={() => setPick(data.reforms[idx - 1].code)}>‹ {idx > 0 ? data.reforms[idx - 1].code : ''}</button>
+            <button className="btn" disabled={idx >= data.reforms.length - 1} onClick={() => setPick(data.reforms[idx + 1].code)}>{idx < data.reforms.length - 1 ? data.reforms[idx + 1].code : ''} ›</button>
+          </div>
+          <div className="rf-dhead">
+            <span className="rf-badge big">{detail.code}</span>
+            <div className="grow"><h3>{detail.title}</h3><p>{detail.summary}</p></div>
+            <div className="rf-dring"><Ring v={progress(detail).v} tone={standing(detail, detail.indicators.filter(needsMe).length).tone} /><span className="small muted">{progress(detail).label}</span></div>
+          </div>
+          <div className="rf-dsec">
+            <div className="rf-sec-h"><h4>Project indicators</h4><span className="muted small">Reported for the whole project, each period</span></div>
+            {detail.indicators.length ? detail.indicators.map((i) => <IndRow key={i.code} i={i} onOpen={() => setOpen({ code: i.code })} />) : <p className="rf-noind">No project indicator for this reform. Add one in Masters.</p>}
+          </div>
+          <div className="rf-dsec">
+            <div className="rf-sec-h"><h4>Work indicators</h4><span className="muted small">Checked on each work stretch at its work stage · select one to see the stretch reports</span></div>
+            {detail.work.length ? <WorkTable rows={detail.work} onOpen={onOpenWork} /> : <p className="rf-noind">No work indicator for this reform. Add one in Masters.</p>}
+          </div>
+        </section>
+      ) : (
+        <section>
+          <div className="rf-toolbar">
+            <div className="rf-sec-h"><h3>All reforms</h3><span className="muted small">Select a reform to see its indicators</span></div>
+            <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform or indicator" /></label>
+          </div>
+          <div className="rf-grid">
+            {data.reforms.filter(matches).map((r) => {
+              const m = r.indicators.filter(needsMe).length;
+              const st = standing(r, m);
+              const pr = progress(r);
+              const wc = workCodes(r).length;
+              return (
+                <button key={r.code} className={`rf-card t-${st.tone}`} onClick={() => setPick(r.code)}>
+                  <div className="rf-card-top"><span className="rf-badge">{r.code}</span><span className={`rf-state ${st.tone}`}>{st.label}</span></div>
+                  <div className="rf-card-mid">
+                    <div className="grow"><h4>{r.title}</h4><p>{r.summary}</p></div>
+                    <Ring v={pr.v} tone={st.tone} />
+                  </div>
+                  <div className="rf-card-foot">
+                    <span><b>{r.indicators.length}</b> project</span>
+                    <span><b>{wc}</b> work</span>
+                    <span className="grow muted small rf-card-pr">{pr.label}</span>
+                    <span className="rf-go" aria-hidden>›</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          {!data.reforms.some(matches) && <p className="muted rf-empty">Nothing matches.</p>}
+        </section>
+      )}
+      {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onClose={() => setOpen(null)} onDone={done_} />}
     </div></div>
   );
 }
+const r0 = (rs: Reform[]) => rs.reduce((a, r) => a + r.counts.waiting, 0);
 
-/** A reform's work indicators: one line per indicator, with the stages it is checked at and where the stretch reports are. */
-function WorkRows({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?: string; stage?: number }) => void }) {
+/** One project indicator: code, name and period, result, the four people as dots, and where it is. */
+function IndRow({ i, reform, onOpen }: { i: Ind; reform?: Reform; onOpen: () => void }) {
+  const k = STEP_AT[i.status];
+  const obs = i.status === 'reviewed' && i.periods.find((p) => p.report)?.report?.observation;
+  return (
+    <button className={`rf-ind ${needsMe(i) ? 'mine' : ''}`} onClick={onOpen}>
+      <span className="rf-icode">{i.code}</span>
+      <span className="rf-iwhat">
+        <span className="rf-iname">{i.name}</span>
+        <span className="muted small">{reform ? `${reform.code} ${reform.title} · ` : ''}{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
+      </span>
+      <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{i.result === 'na' ? 'N/A' : REFORM_RESULT[i.result]}</span> : null}</span>
+      <span className="rf-steps" title={i.status_label} aria-label={i.status_label}>
+        {SHORT.map((s, n) => {
+          const cls = n < k ? 'done' : n === k ? (i.status === 'returned' ? 'back' : i.status === 'not_reported' ? 'due' : 'now') : '';
+          return <span key={s} className={`rf-dot ${cls}`}><i>{n < k ? '✓' : ''}</i>{s}</span>;
+        })}
+      </span>
+      <span className="rf-istat">
+        <span className={chip(i.status)}>{obs ? 'Reviewed · observations' : i.status_label}</span>
+        {needsMe(i) && <span className="rf-yours">Your turn</span>}
+      </span>
+    </button>
+  );
+}
+
+/** A reform's work indicators as a table: the stages each is checked at and where the stretch reports are. */
+function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?: string; stage?: number }) => void }) {
   const codes = [...new Set(rows.map((w) => w.code))];
   return (
-    <>
-      <div className="rf-sub">Work indicators <span className="muted">· checked on each work stretch, at its stage</span></div>
+    <div className="rf-wt">
+      <div className="rf-wt-h"><span>Indicator</span><span>Due now</span><span>To report</span><span>In approval</span><span>Returned</span><span>Pass / fail</span></div>
       {codes.map((c) => {
         const at = rows.filter((w) => w.code === c);
-        const sum = (k: keyof WorkSum) => at.reduce((a, w) => a + (w[k] as number), 0);
-        const chain = sum('submitted') + sum('checked_n') + sum('approved');
+        const s = (k: keyof WorkSum) => wsum(at, k);
+        const chain = s('submitted') + s('checked_n') + s('approved');
         return (
-          <button key={c} className="rf-ind rf-work" onClick={() => onOpen({ indicator: c })}>
-            <span className="rf-icode">{c}</span>
-            <span className="rf-iwhat">
-              <span className="rf-iname">{at[0].name}</span>
+          <button key={c} className="rf-wt-r" onClick={() => onOpen({ indicator: c })}>
+            <span className="rf-wt-ind">
+              <span><span className="rf-icode">{c}</span> <b>{at[0].name}</b></span>
               <span className="rf-wstages">{at.map((w) => <span key={w.id} className="rf-wst" title={w.checked}>{w.stage_no} · {w.stage_label}</span>)}</span>
             </span>
-            <span className="rf-wnums">
-              <span title="Stretches where it is due now"><b>{sum('due').toLocaleString('en-IN')}</b> due</span>
-              <span className={sum('to_report') ? 'due-t' : 'muted'}><b>{sum('to_report').toLocaleString('en-IN')}</b> to report</span>
-              <span className={chain ? 'wait-t' : 'muted'}><b>{chain}</b> in approval</span>
-              {sum('returned') > 0 && <span className="bad-t"><b>{sum('returned')}</b> returned</span>}
-              <span className="muted"><b>{sum('reviewed')}</b> done · {sum('passed')} pass · {sum('failed')} fail</span>
-            </span>
+            <span data-l="Due now">{n0(s('due'))}</span>
+            <span data-l="To report" className={s('to_report') ? 'due-t' : 'muted'}>{n0(s('to_report'))}</span>
+            <span data-l="In approval" className={chain ? 'wait-t' : 'muted'}>{chain}</span>
+            <span data-l="Returned" className={s('returned') ? 'bad-t' : 'muted'}>{s('returned')}</span>
+            <span data-l="Pass / fail"><span className="ok-t">{s('passed')}</span> / <span className={s('failed') ? 'bad-t' : ''}>{s('failed')}</span></span>
           </button>
         );
       })}
-    </>
+    </div>
   );
 }
 
