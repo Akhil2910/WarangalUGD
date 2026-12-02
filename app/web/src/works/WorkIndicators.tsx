@@ -7,16 +7,16 @@
  * - WorkSummary: the dashboard panel, by reform and indicator.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { allowed, allowedAny } from '../perm.ts';
 import { fmtTime } from './util.tsx';
-import { Decide, ReportForm, Track, type WorkSum } from './Reforms.tsx';
+import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
 
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
-interface Rep { id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string }
+interface Rep { id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
 interface Due extends Ind { status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
@@ -76,6 +76,7 @@ function IndList({ rows, onOpen }: { rows: Due[]; onOpen: (id: number) => void }
               <Dots status={d.status} />
               <span className={chip(d.status)}>{d.status_label}</span>
               {mine && <span className="rf-yours">Your turn</span>}
+              <FlagChip n={d.report?.flags} />
             </span>
           </button>
         );
@@ -156,6 +157,7 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
             {r.files.length > 0 && <div><span>Evidence</span> {r.files.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer">{f.name || f.kind}</a>)}</div>}
           </div>
         )}
+        {r && <ChecksBox checks={r.checks} />}
         {r?.can_act && r.id === ind.report?.id && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {ind.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{ind.status === 'returned' ? 'Report again' : ind.status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
@@ -180,7 +182,8 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
   useEffect(() => { if (focus) setF(focus); }, [focus]);
-  useEffect(() => { api<{ stages: Stage[]; indicators: WorkSum[] }>('/api/work-summary').then(setSum); }, [tick]);
+  const [ages, setAges] = useState<Record<string, { n: number; oldest_days: number | null }> | null>(null);
+  useEffect(() => { api<{ stages: Stage[]; indicators: WorkSum[] }>('/api/work-summary').then(setSum); api<{ work: Record<string, { n: number; oldest_days: number | null }> }>('/api/reforms/pipeline').then((x) => setAges(x.work)).catch(() => {}); }, [tick]);
   useEffect(() => {
     const p = new URLSearchParams();
     if (f.indicator) p.set('indicator', f.indicator);
@@ -211,6 +214,16 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
         <div><h2>Work-indicator reports</h2><p className="muted small">Reports made on work stretches, at their work stage · each goes PIU → PMU → Commissioner → PDMC</p></div>
         <label className="rf-search"><Icon name="search" size={16} /><input value={f.q ?? ''} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Stretch code or road" /></label>
       </div>
+      {ages && (
+        <div className="wk-pipe">
+          {([['submitted', 'Super check', 'PMU Officer'], ['checked', 'Approval', 'Commissioner'], ['approved', 'Review', 'PDMC'], ['returned', 'Returned', 'To the PIU'], ['reviewed', 'Verified', 'Reviewed by PDMC']] as const).map(([k, t, w]) => (
+            <button key={k} className={`wk-pstep ${k} ${f.status === k ? 'on' : ''}`} onClick={() => setF({ ...f, status: f.status === k ? undefined : k, mine: false })}>
+              <b>{ages[k]?.n ?? 0}</b><span>{t}</span><small>{w}</small>
+              {k !== 'reviewed' && (ages[k]?.n ?? 0) > 0 && <em className={(ages[k]?.oldest_days ?? 0) > 7 ? 'bad-t' : ''}>Oldest waiting {ages[k]?.oldest_days} day{ages[k]?.oldest_days === 1 ? '' : 's'}</em>}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="rf-filters">
         <button className={f.mine ? 'on' : ''} onClick={() => setF({ ...f, mine: !f.mine })}>Needs my action</button>
         <select value={f.status ?? ''} onChange={(e) => setF({ ...f, status: e.target.value || undefined })} aria-label="Where it is">
@@ -249,7 +262,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
                 <td><b>{r.stretch_code}</b><div className="muted small">{r.road_name || '—'} · Zone {r.admin_zone} · Ward {r.ward}</div></td>
                 <td><span className="rf-icode">{r.code}</span> {r.name}</td>
                 <td>{r.stage_no}</td>
-                <td><span className={resChip(r.result)} title={REFORM_RESULT[r.result]}>{RESULT_SHORT[r.result]}</span></td>
+                <td><span className={resChip(r.result)} title={REFORM_RESULT[r.result]}>{RESULT_SHORT[r.result]}</span> <FlagChip n={r.flags} /></td>
                 <td><Dots status={r.status} /><div><span className={chip(r.status)}>{r.status_label}</span></div></td>
                 <td className="small">{fmtTime(r.submitted_at)}</td>
               </tr>

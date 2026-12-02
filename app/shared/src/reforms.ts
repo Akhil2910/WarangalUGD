@@ -110,3 +110,29 @@ export type ActionStatus = 'open' | 'done' | 'closed';
 export const ACTION_STATUS: Record<ActionStatus, string> = { open: 'Open', done: 'Done · awaiting check', closed: 'Closed' };
 /** A new action's severity: Not complied on a critical indicator high, Not complied medium, Partially complied low. */
 export const actionSeverity = (result: 'partial' | 'fail', critical: boolean): ActionSeverity => (result === 'fail' ? (critical ? 'high' : 'medium') : 'low');
+
+// ---------------- evidence checks ----------------
+/** Rule-based checks on the evidence of a report (as in the UCF compliance design): photo location within
+ *  EVIDENCE_GPS_M of the work stretch; photo taken in the reporting period (project indicators, up to
+ *  EVIDENCE_LATE_DAYS after it ends) or within EVIDENCE_LATE_DAYS before the report (work indicators);
+ *  and the same file not already used as evidence in another report. They warn the checkers; they do not block. */
+export const EVIDENCE_GPS_M = 500;
+export const EVIDENCE_LATE_DAYS = 30;
+export interface EvidenceCheck { file_id: string; name: string; check: 'gps' | 'time' | 'duplicate'; ok: boolean; text: string }
+
+/** First and last day of a reporting period key ('' = once: no range). */
+export function periodRange(key: string): { from: string; to: string } | null {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const last = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let mm = /^(\d{4})-(\d{2})$/.exec(key);
+  if (mm) { const y = +mm[1], m = +mm[2]; return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(last(y, m))}` }; }
+  mm = /^(\d{4})-Q([1-4])$/.exec(key);
+  if (mm) {
+    const f = +mm[1], q = +mm[2];
+    const start = [4, 7, 10, 1][q - 1], y = q === 4 ? f + 1 : f, end = start + 2;
+    return { from: `${y}-${pad(start)}-01`, to: `${y}-${pad(end)}-${pad(last(y, end))}` };
+  }
+  mm = /^(\d{4})$/.exec(key);
+  if (mm) return { from: `${mm[1]}-01-01`, to: `${mm[1]}-12-31` };
+  return null;
+}

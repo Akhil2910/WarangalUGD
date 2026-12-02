@@ -21,6 +21,7 @@ export function ScorecardPage({ onActions, onReform }: { onActions: (f: { reform
     <div className="page"><div className="sc">
       <div className="sc-head">
         <div><span className="ms-kicker">Reforms</span><h2>Reform scorecard</h2><p className="muted small">Complied counts 1, Partially complied ½, Not complied 0; Not applicable is left out. Green at {RAG_TARGET * 100}% or more, Amber at {RAG_AMBER * 100}% or more; a critical indicator Not complied makes the reform Red.</p></div>
+        <div className="sc-dl"><a className="ms-btn" href="/api/reports/reform-scorecard.csv" download>⭳ Scorecard (CSV)</a><a className="ms-btn" href="/api/reports/indicator-compliance.csv" download>⭳ Indicator-wise (CSV)</a></div>
         <label className="ms-check sc-toggle"><input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} /> Include reports still in approval</label>
       </div>
       {!d ? <p className="muted">Loading…</p> : (

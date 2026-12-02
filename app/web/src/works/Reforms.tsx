@@ -1,15 +1,15 @@
 /** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
 import { useEffect, useMemo, useState } from 'react';
-import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
-import { fmtTime, uploadFile, type Uploaded } from './util.tsx';
+import { fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
 
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
 interface Report {
   id: number; result: ReformResult; achieved: number | null; out_of: number | null; note: string; files: Uploaded[]; status: PeriodStatus;
-  observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string;
+  observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number;
 }
 interface Period { key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
 interface Ind { code: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
@@ -74,7 +74,8 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
   const [stage, setStage] = useState<Stage>('all');
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
-  useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); }, [tick]);
+  const [ages, setAges] = useState<Record<string, { n: number; oldest_days: number | null }> | null>(null);
+  useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); api<{ project: Record<string, { n: number; oldest_days: number | null }> }>('/api/reforms/pipeline').then((x) => setAges(x.project)).catch(() => {}); }, [tick]);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
   useEffect(() => { if (pickReform) { setPick(pickReform.code); setStage('all'); } }, [pickReform]);
   const all = useMemo(() => (data?.reforms ?? []).flatMap((r) => r.indicators), [data]);
@@ -133,6 +134,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
                 <span className="rf-pstep-t">{s.title}</span>
                 <span className="rf-pstep-w">{s.who}</span>
                 {s.key === 0 && ret > 0 && <span className="rf-pstep-x bad-t">{ret} returned</span>}
+                {s.key >= 1 && s.key <= 3 && ages && ages[['', 'submitted', 'checked', 'approved'][s.key]]?.oldest_days !== null && n > 0 && <span className={`rf-pstep-x ${(ages[['', 'submitted', 'checked', 'approved'][s.key]]?.oldest_days ?? 0) > 7 ? 'bad-t' : 'muted'}`}>Oldest waiting {ages[['', 'submitted', 'checked', 'approved'][s.key]]?.oldest_days} day{ages[['', 'submitted', 'checked', 'approved'][s.key]]?.oldest_days === 1 ? '' : 's'}</span>}
                 {s.key === 4 && n > 0 && <span className="rf-pstep-x">{done.filter((i) => i.result === 'pass').length} complied · {done.filter((i) => i.result === 'partial').length} partial · {done.filter((i) => i.result === 'fail').length} not</span>}
               </button>
             );
@@ -230,6 +232,7 @@ function IndRow({ i, reform, onOpen }: { i: Ind; reform?: Reform; onOpen: () => 
       <span className="rf-istat">
         <span className={chip(i.status)}>{obs ? 'Reviewed · observations' : i.status_label}</span>
         {needsMe(i) && <span className="rf-yours">Your turn</span>}
+        <FlagChip n={i.periods.find((p) => p.report)?.report?.flags} />
       </span>
     </button>
   );
@@ -289,6 +292,7 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
             {r.files.length > 0 && <div><span>Evidence</span> {r.files.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer">{f.name || f.kind}</a>)}</div>}
           </div>
         )}
+        {r && <ChecksBox checks={r.checks} />}
         {r?.can_act && <Decide report={r} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {p.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{p.status === 'returned' ? 'Report again' : 'Report this indicator'}</button></div>}
@@ -298,6 +302,19 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
     </Modal>
   );
 }
+
+/** Rule-based checks on the evidence: location, time taken, duplicate. They warn; they do not block. */
+export function ChecksBox({ checks }: { checks?: EvidenceCheck[] }) {
+  if (!checks?.length) return null;
+  const bad = checks.filter((c) => !c.ok).length;
+  return (
+    <div className={`ev-checks ${bad ? 'warn' : 'ok'}`}>
+      <div className="ev-checks-h">{bad ? `⚠ ${bad} evidence check${bad === 1 ? '' : 's'} to look at` : '✓ Evidence checks passed'}<span className="muted small"> · location, when the photo was taken, and whether the file is used in another report</span></div>
+      <ul>{checks.map((c, i) => <li key={i} className={c.ok ? 'ok' : 'bad'}><b>{c.ok ? '✓' : '⚠'}</b> <span className="muted">{c.name}:</span> {c.text}</li>)}</ul>
+    </div>
+  );
+}
+export const FlagChip = ({ n }: { n?: number }) => (n ? <span className="ev-flag" title="Evidence checks to look at">⚠ {n}</span> : null);
 
 /** The four steps of a report: who took each, when, and what they wrote. */
 export function Track({ report }: { report: Pick<Report, 'steps' | 'observation'> | null }) {
@@ -354,6 +371,7 @@ export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 's
 
 /** The PIU's report: result, optional numbers (project indicators), a note and the evidence. */
 export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onDone }: { ind?: Pick<Ind, 'code'>; period?: string; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
+  const { gps } = useGps(true); // photos carry the device location, for the location check
   const [result, setResult] = useState<ReformResult | ''>('');
   const [a, setA] = useState('');
   const [b, setB] = useState('');
@@ -368,7 +386,7 @@ export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onD
       if (!isImg && file.type !== 'application/pdf') { setFiles((x) => [...x, { name: file.name, state: 'failed', reason: 'Only PDF files or photos can be attached.' }]); continue; }
       setFiles((x) => [...x, { name: file.name, state: 'uploading' }]);
       try {
-        const up = await uploadFile(file, 'document', null);
+        const up = await uploadFile(file, isImg ? 'photo' : 'document', isImg ? gps : null);
         setFiles((x) => x.map((y) => (y.name === file.name && y.state === 'uploading' ? { ...y, state: 'ok', up } : y)));
       } catch (e) {
         setFiles((x) => x.map((y) => (y.name === file.name && y.state === 'uploading' ? { ...y, state: 'failed', reason: (e as Error).message } : y)));

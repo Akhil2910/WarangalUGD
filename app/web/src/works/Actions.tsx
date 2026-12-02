@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ACTION_SEVERITY, ACTION_STATUS, REFORMS, RESULT_SHORT, type ActionSeverity, type ActionStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
-import { fmtDate, fmtTime, uploadFile, type Uploaded } from './util.tsx';
+import { fmtDate, fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
 
 interface Act {
   id: number; ref: string; source: 'project' | 'work'; reform: string; indicator: string; indicator_name: string; stretch_code: string | null; road_name: string | null;
@@ -37,6 +37,7 @@ export function ActionsPage({ focus, onOpenStretch, onChanged }: { focus?: Actio
   return (
     <div className="page"><div className="sc">
       <div className="sc-head">
+        <a className="ms-btn" href="/api/reports/corrective-actions.csv" download>⭳ Download (Excel CSV)</a>
         <div><span className="ms-kicker">Assurance</span><h2>Corrective actions</h2><p className="muted small">Every Not complied or Partially complied finding gets an action once the Commissioner approves the report: an owner, a due date by severity, and closure with evidence checked by another person. Overdue actions escalate to the PMU and the Commissioner.</p></div>
       </div>
       {!d ? <p className="muted">Loading…</p> : (
@@ -93,6 +94,7 @@ function ActionModal({ id, onClose, onDone, onOpenStretch }: { id: number; onClo
   const [m, setM] = useState({ owner_id: '', due_date: '', severity: '' as ActionSeverity | '', note: '' });
   const [note, setNote] = useState('');
   const [files, setFiles] = useState<{ name: string; state: 'uploading' | 'ok' | 'failed'; up?: Uploaded; reason?: string }[]>([]);
+  const { gps } = useGps(true);
   useEffect(() => { api<NonNullable<typeof d>>(`/api/actions/${id}`).then((x) => { setD(x); setM({ owner_id: x.action.owner_id ?? '', due_date: x.action.due_date, severity: x.action.severity, note: '' }); }); }, [id, tick]);
   useEffect(() => { if (d?.action.can.manage && !owners.length) api<{ owners: typeof owners }>('/api/actions-owners').then((x) => setOwners(x.owners)).catch(() => {}); }, [d]);
   if (!d) return <Modal title="Corrective action" onClose={onClose}><p className="muted">Loading…</p></Modal>;
@@ -102,7 +104,7 @@ function ActionModal({ id, onClose, onDone, onOpenStretch }: { id: number; onClo
     for (const file of Array.from(list ?? [])) {
       if (!file.type.startsWith('image/') && file.type !== 'application/pdf') { setFiles((x) => [...x, { name: file.name, state: 'failed', reason: 'Only PDF files or photos.' }]); continue; }
       setFiles((x) => [...x, { name: file.name, state: 'uploading' }]);
-      try { const up = await uploadFile(file, 'document', null); setFiles((x) => x.map((y) => (y.name === file.name && y.state === 'uploading' ? { ...y, state: 'ok', up } : y))); }
+      try { const img = file.type.startsWith('image/'); const up = await uploadFile(file, img ? 'photo' : 'document', img ? gps : null); setFiles((x) => x.map((y) => (y.name === file.name && y.state === 'uploading' ? { ...y, state: 'ok', up } : y))); }
       catch (e) { setFiles((x) => x.map((y) => (y.name === file.name && y.state === 'uploading' ? { ...y, state: 'failed', reason: (e as Error).message } : y))); }
     }
   };

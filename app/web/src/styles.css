@@ -1804,3 +1804,25 @@ table.grid tr.sel { background: #eff6ff; }
 }
 .ca-table td:first-child, .ca-table td:nth-child(7) { white-space: nowrap; }
 .sc-fill.red { min-width: 6px; }
+
+/* ---------- evidence checks, work pipeline, downloads ---------- */
+.ev-checks { border-radius: 10px; padding: 10px 12px; border: 1px solid #e5e9f0; background: #f8fafc; font-size: 0.84rem; }
+.ev-checks.warn { background: #fffbeb; border-color: #fde68a; }
+.ev-checks.ok { background: #f0fdf4; border-color: #bbf7d0; }
+.ev-checks-h { font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+.ev-checks.warn .ev-checks-h { color: #92400e; }
+.ev-checks.ok .ev-checks-h { color: #166534; }
+.ev-checks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.ev-checks li.ok b { color: #16a34a; } .ev-checks li.bad b { color: #d97706; }
+.ev-flag { display: inline-flex; align-items: center; font-size: 0.72rem; font-weight: 700; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.wk-pipe { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.wk-pstep { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; text-align: left; background: #fff; border: 1px solid #e5e9f0; border-top: 3px solid #3b82f6; border-radius: 10px; padding: 9px 12px; font: inherit; color: inherit; cursor: pointer; }
+.wk-pstep.returned { border-top-color: #dc2626; } .wk-pstep.reviewed { border-top-color: #16a34a; }
+.wk-pstep.on { box-shadow: inset 0 0 0 2px #0e1e45; }
+.wk-pstep b { font-size: 1.4rem; color: #0e1e45; line-height: 1.1; }
+.wk-pstep span { font-weight: 700; font-size: 0.84rem; }
+.wk-pstep small { font-size: 0.72rem; color: #64748b; }
+.wk-pstep em { font-style: normal; font-size: 0.72rem; font-weight: 600; color: #475569; margin-top: 2px; }
+.sc-dl { display: flex; gap: 8px; flex-wrap: wrap; }
+.sc-head > .ms-btn, .sc-dl .ms-btn { text-decoration: none; }
+@media (max-width: 760px) { .wk-pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -25,6 +25,7 @@ import { registerReforms } from './reforms.ts';
 import { registerWorkIndicators } from './workind.ts';
 import { registerActions } from './actions.ts';
 import { registerScorecard } from './scorecard.ts';
+import { registerReformReports } from './reformreports.ts';
 
 export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -90,6 +91,7 @@ export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise
   registerWorkIndicators(app, db);
   registerActions(app, db);
   registerScorecard(app, db);
+  registerReformReports(app, db);
   await loadDefaultProjectItems(db);
   app.get('/api/health', async () => {
     await db.query('SELECT 1');

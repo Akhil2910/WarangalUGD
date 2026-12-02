@@ -12,13 +12,14 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { REFORMS, REPORT_STATUS, STAGES, type Indicator, type PeriodStatus, type ReportStatus, type WorkStage } from 'shared';
+import { REFORMS, REPORT_STATUS, STAGES, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { openAction } from './actions.ts';
+import { evidenceChecks } from './evidence.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -74,7 +75,7 @@ async function stepsFor(q: Q, ids: string[]) {
   for (const s of rows) map.set(String(s.report_id), [...(map.get(String(s.report_id)) ?? []), s]);
   return map;
 }
-function shape(r: RepRow, steps: StepRow[], u: SessionUser | null) {
+function shape(r: RepRow, steps: StepRow[], u: SessionUser | null, checks: EvidenceCheck[] = []) {
   const st = steps.map((s) => ({ step: s.step, note: s.note, by_name: s.by_name, by_role: s.by_role, at: iso(s.at), mine: !!u && s.by_user === u.id }));
   const next = NEXT[r.status];
   const tookPart = st.some((s) => s.mine && s.step !== 'returned');
@@ -84,6 +85,7 @@ function shape(r: RepRow, steps: StepRow[], u: SessionUser | null) {
     observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
     can_act: allowed && !tookPart,
     blocked_reason: allowed && tookPart ? 'You took an earlier step on this report; another person must take this one.' : '',
+    checks, flags: checks.filter((c) => !c.ok).length,
   };
 }
 
@@ -95,7 +97,8 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const stageNo = (st as unknown as { work_stage: number | null }).work_stage ?? firstStage(stages);
   const reps = await q<RepRow>(`SELECT * FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 ORDER BY id DESC`, [code]);
   const steps = await stepsFor(q, reps.map((r) => r.id));
-  const shaped = reps.map((r) => shape(r, steps.get(String(r.id)) ?? [], u));
+  const ck = await evidenceChecks(q, reps.map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, submitted_at: r.submitted_at })));
+  const shaped = reps.map((r) => shape(r, steps.get(String(r.id)) ?? [], u, ck.get(`w${r.id}`)));
   const latest = new Map<number, (typeof shaped)[number]>();
   for (const r of shaped) if (!latest.has(r.indicator_id)) latest.set(r.indicator_id, r);
   const area = inArea(u, st);
@@ -417,10 +420,11 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
        FROM work_reports r JOIN stretches s ON s.code = r.stretch_code AND s.ulb_id = r.ulb_id AND s.deleted_at IS NULL AND NOT s.hidden
        JOIN indicator_master i ON i.id = r.indicator_id WHERE ${where.join(' AND ')} ORDER BY r.id DESC LIMIT ${limit + 1}`, args);
     const steps = await stepsFor(q, rows.slice(0, limit).map((r) => r.id));
+    const ck = await evidenceChecks(q, rows.slice(0, limit).map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, submitted_at: r.submitted_at })));
     return {
       more: rows.length > limit,
       reports: rows.slice(0, limit).map((r) => ({
-        ...shape(r, steps.get(String(r.id)) ?? [], u),
+        ...shape(r, steps.get(String(r.id)) ?? [], u, ck.get(`w${r.id}`)),
         stretch_code: r.stretch_code, road_name: r.road_name, admin_zone: r.admin_zone, ward: r.ward, work_stage: r.work_stage,
         code: r.code, name: r.name, stage_no: r.stage_no, reform: r.reform,
       })),

@@ -15,6 +15,7 @@ import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { indicatorsOf, workSummary } from './workind.ts';
 import { openAction } from './actions.ts';
+import { evidenceChecks } from './evidence.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -40,6 +41,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
   const latest = new Map<string, RepRow>();
   for (const r of reps) if (!latest.has(`${r.indicator}|${r.period}`)) latest.set(`${r.indicator}|${r.period}`, r);
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const ck = await evidenceChecks(q, [...latest.values()].map((r) => ({ key: `p${r.id}`, files: r.files, period: r.period, submitted_at: r.submitted_at })));
   const shape = (r: RepRow) => {
     const st = (stepsOf.get(String(r.id)) ?? []).map((s) => ({ step: s.step, note: s.note, by_name: s.by_name, by_role: s.by_role, at: iso(s.at), mine: !!u && s.by_user === u.id }));
     const next = NEXT[r.status];
@@ -49,6 +51,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
       observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
       can_act: !!u && !!next && has(u, next.action) && !tookPart,
       blocked_reason: !!u && !!next && has(u, next.action) && tookPart ? 'You took an earlier step on this report; another person must take this one.' : '',
+      checks: ck.get(`p${r.id}`) ?? [], flags: (ck.get(`p${r.id}`) ?? []).filter((c) => !c.ok).length,
     };
   };
   const canReport = !!u && has(u, 'reform.report');

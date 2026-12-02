@@ -29,6 +29,7 @@ import { WorkReportsPage, type WorkFilter } from './works/WorkIndicators.tsx';
 import { MastersPage } from './works/Masters.tsx';
 import { ScorecardPage } from './works/Scorecard.tsx';
 import { ActionsPage, type ActionFilter } from './works/Actions.tsx';
+import { VerifiedPage } from './works/Verified.tsx';
 import { addUtilityIcons, utilIconUrl } from './utilIcons.ts';
 // MapLibre 6 runs its tile parsing in a separate worker file; let Vite bundle it and tell MapLibre where it is.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -48,7 +49,7 @@ const bboxOf = (coords: unknown): BBox => {
   walk(coords);
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 };
-type Tab = 'reforms' | 'scorecard' | 'actions' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
+type Tab = 'reforms' | 'scorecard' | 'actions' | 'verified' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
 type Hub = 'map' | 'today' | 'works' | 'checks' | 'reforms' | 'reports' | 'utilities' | 'admin';
 /** The hubs of the side rail (Admin below them), each with its pages shown as sub-tabs. */
 const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string][] }[] = [
@@ -56,7 +57,7 @@ const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string][] }[]
   { key: 'today', label: 'Today', icon: 'bell', leaves: [['today', 'Today']] },
   { key: 'works', label: 'Works', icon: 'works', leaves: [['works', 'Work stretches'], ['daily', 'Daily log'], ['materials', 'Materials'], ['project', 'Project timeline']] },
   { key: 'checks', label: 'Checks', icon: 'compliance', leaves: [['compliance', 'Compliance'], ['issues', 'Issues'], ['grievances', 'Grievances']] },
-  { key: 'reforms', label: 'Reforms', icon: 'reforms', leaves: [['reforms', 'Reforms'], ['scorecard', 'Scorecard'], ['actions', 'Corrective actions'], ['wreports', 'Work-indicator reports'], ['masters', 'Masters']] },
+  { key: 'reforms', label: 'Reforms', icon: 'reforms', leaves: [['reforms', 'Reforms'], ['scorecard', 'Scorecard'], ['actions', 'Corrective actions'], ['verified', 'Verified'], ['wreports', 'Work-indicator reports'], ['masters', 'Masters']] },
   { key: 'reports', label: 'Reports', icon: 'dashboard', leaves: [['dashboard', 'Dashboard'], ['dreports', 'Daily reports'], ['mrecon', 'Material reconciliation'], ['pprogress', 'Project progress']] },
   { key: 'utilities', label: 'Utilities', icon: 'utilities', leaves: [['utilities', 'Utilities']] },
   { key: 'admin', label: 'Admin', icon: 'admin', leaves: [['admin', 'Admin']] },
@@ -823,6 +824,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
         {tab === 'dreports' && <DailyPage mode="reports" onOpenStretch={setOpenCode} />}
         {tab === 'pprogress' && <ProjectPage key="progress" initialView="progress" />}
         {tab === 'scorecard' && <ScorecardPage onActions={goActions} onReform={(c) => { setPickReform({ code: c }); setTab('reforms'); }} />}
+        {tab === 'verified' && <VerifiedPage onOpenStretch={setOpenCode} />}
         {tab === 'actions' && <ActionsPage focus={actionFocus} onOpenStretch={setOpenCode} onChanged={changed} />}
         {tab === 'reforms' && <ReformsPage focus={reformFocus} pickReform={pickReform} onChanged={changed} onOpenWork={(f) => goWork({ ...f, mine: false })} onMasters={() => setTab('masters')} />}
         {tab === 'wreports' && <WorkReportsPage focus={workFocus} onOpen={openStretchWork} onChanged={changed} zones={(meta?.admin_zones ?? []).map((z) => z.id)} />}
