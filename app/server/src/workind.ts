@@ -18,6 +18,7 @@ import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
+import { openAction } from './actions.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -34,9 +35,15 @@ export async function stagesOf(q: Q, all = false): Promise<WorkStage[]> {
 }
 export async function indicatorsOf(q: Q, kind: 'project' | 'work' | null, all = false): Promise<Indicator[]> {
   const rows = await q<Indicator & { id: string }>(
-    `SELECT id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active FROM indicator_master
+    `SELECT id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active, weight, critical FROM indicator_master
      WHERE ulb_id = ${U()} ${kind ? `AND kind = '${kind}'` : ''} ${all ? '' : 'AND active'} ORDER BY reform, code, stage_no NULLS FIRST, sort`);
-  return rows.map((r) => ({ ...r, id: Number(r.id) }));
+  return rows.map((r) => ({ ...r, id: Number(r.id), weight: r.weight === null || r.weight === undefined ? null : Number(r.weight) }));
+}
+
+/** Each reform's weight (%) in the portfolio compliance index; a reform with no row weighs 0. */
+export async function reformWeights(q: Q): Promise<Record<string, number>> {
+  const rows = await q<{ code: string; weight: unknown }>(`SELECT code, weight FROM reform_weights WHERE ulb_id = ${U()}`);
+  return Object.fromEntries(rows.map((r) => [r.code, Number(r.weight)]));
 }
 
 /** The first regular (not "throughout") stage: a stretch at it has not started. */
@@ -192,7 +199,9 @@ const indBody = z.object({
   name: z.string().trim().min(3).max(300), checked: z.string().trim().max(3000).default(''),
   rule: z.string().trim().max(6000).default(''), measure: z.string().trim().max(4000).default(''), recorded_in: z.string().trim().max(1000).default(''),
   freq: z.enum(['monthly', 'quarterly', 'yearly', 'once']).default('once'), sort: z.number().int().min(0).max(10000).default(0), active: z.boolean().default(true),
+  weight: z.number().min(0).max(100).nullable().default(null), critical: z.boolean().default(false),
 });
+const weightsBody = z.object({ weights: z.record(z.string().regex(/^R\d\d$/), z.number().min(0).max(100)) });
 
 export function registerWorkIndicators(app: FastifyInstance, db: Db) {
   const q: Q = db.query.bind(db);
@@ -207,8 +216,28 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- masters ----------
   app.get('/api/masters', async (req) => ({
-    reforms: REFORMS, stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
+    reforms: REFORMS, weights: await reformWeights(q), stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
   }));
+
+  /** The reforms' weights in the portfolio index; they must add up to 100%. */
+  app.post('/api/masters/reform-weights', async (req) => {
+    const u = req.user!;
+    if (!has(u, 'reform.masters')) throw new HttpError(403, 'Only those who keep the masters can change the weights.');
+    const b = parse(weightsBody, req.body);
+    const codes = REFORMS.map((r) => r.code as string);
+    if (Object.keys(b.weights).some((c) => !codes.includes(c))) throw new HttpError(400, 'Unknown reform code.');
+    const before = await reformWeights(q);
+    const merged = { ...before, ...b.weights };
+    const total = codes.reduce((a, c) => a + (merged[c] ?? 0), 0);
+    if (Math.abs(total - 100) > 0.05) throw new HttpError(400, `The weights add up to ${Math.round(total * 100) / 100}%; they must add up to 100%.`);
+    await db.tx(async (t) => {
+      for (const [c, w] of Object.entries(b.weights))
+        await t(`INSERT INTO reform_weights (ulb_id, code, weight, updated_by) VALUES (${U()},$1,$2,$3)
+                 ON CONFLICT (ulb_id, code) DO UPDATE SET weight = $2, updated_by = $3, updated_at = now()`, [c, w, u.id]);
+    });
+    await audit(db, u.id, 'reform_weights_changed', { before, after: merged });
+    return { ok: true };
+  });
 
   app.post('/api/masters/stages', async (req) => {
     const u = req.user!;
@@ -246,14 +275,14 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
           throw new HttpError(409, 'Reports have been made under this code, so it cannot be changed. Switch this one off and add a new indicator.');
         await t(
           `UPDATE indicator_master SET code = $2, reform = $3, stage_no = $4, name = $5, checked = $6, rule = $7, measure = $8, recorded_in = $9, freq = $10,
-             sort = $11, active = $12, updated_by = $13, updated_at = now() WHERE id = $1`,
-          [b.id, b.code, b.reform, b.stage_no, b.name, b.checked, b.rule, b.measure, b.recorded_in, b.freq, b.sort, b.active, u.id]);
+             sort = $11, active = $12, updated_by = $13, updated_at = now(), weight = $14, critical = $15 WHERE id = $1`,
+          [b.id, b.code, b.reform, b.stage_no, b.name, b.checked, b.rule, b.measure, b.recorded_in, b.freq, b.sort, b.active, u.id, b.weight, b.critical]);
         return { id: b.id, action: 'indicator_master_changed', detail: { before: old, after: b } as Record<string, unknown> };
       }
       const [r] = await t<{ id: string }>(
-        `INSERT INTO indicator_master (ulb_id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active, updated_by)
-         VALUES (${U()},$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-        [b.kind, b.code, b.reform, b.stage_no, b.name, b.checked, b.rule, b.measure, b.recorded_in, b.freq, b.sort, b.active, u.id]);
+        `INSERT INTO indicator_master (ulb_id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active, updated_by, weight, critical)
+         VALUES (${U()},$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+        [b.kind, b.code, b.reform, b.stage_no, b.name, b.checked, b.rule, b.measure, b.recorded_in, b.freq, b.sort, b.active, u.id, b.weight, b.critical]);
       return { id: Number(r.id), action: 'indicator_master_added', detail: b as Record<string, unknown> };
     });
     await audit(db, u.id, res.action, res.detail);
@@ -312,7 +341,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- the chain ----------
   async function decide(t: Q, u: SessionUser, id: number, decision: 'forward' | 'return' | 'observation', note: string) {
-    const [r] = await t<{ id: string; status: ReportStatus }>(`SELECT id, status FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
+    const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string }>(`SELECT id, status, result, note, stretch_code, indicator_id FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
     if (!r) throw new HttpError(404, 'Report not found.');
     const next = NEXT[r.status];
     if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
@@ -332,6 +361,11 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     }
     await t('UPDATE work_reports SET status = $2, observation = $3 WHERE id = $1', [r.id, next.to, decision === 'observation']);
     await t('INSERT INTO work_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, note, u.id]);
+    // an approved Not complied / Partially complied finding gets a corrective action
+    if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
+      const [ind] = await t<{ code: string; reform: string; critical: boolean }>('SELECT code, reform, critical FROM indicator_master WHERE id = $1', [r.indicator_id]);
+      if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: '', result: r.result, finding: r.note, critical: ind.critical, by: u.id });
+    }
     return next.to;
   }
 

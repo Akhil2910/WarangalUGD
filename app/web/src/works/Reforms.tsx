@@ -67,7 +67,7 @@ function Ring({ v, tone }: { v: number; tone: string }) {
   );
 }
 
-export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus?: { code: string; period?: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void }) {
+export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMasters }: { focus?: { code: string; period?: string } | null; pickReform?: { code: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void }) {
   const [data, setData] = useState<{ reforms: Reform[] } | null>(null);
   const [open, setOpen] = useState<{ code: string; period?: string } | null>(focus ?? null);
   const [tick, setTick] = useState(0);
@@ -76,6 +76,7 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
   const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); }, [tick]);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
+  useEffect(() => { if (pickReform) { setPick(pickReform.code); setStage('all'); } }, [pickReform]);
   const all = useMemo(() => (data?.reforms ?? []).flatMap((r) => r.indicators), [data]);
   if (!data) return <p className="muted" style={{ padding: 16 }}>Loading…</p>;
   const sel = open ? all.find((i) => i.code === open.code) : null;

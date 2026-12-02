@@ -14,6 +14,7 @@ import { iso, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { indicatorsOf, workSummary } from './workind.ts';
+import { openAction } from './actions.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -149,7 +150,7 @@ export function registerReforms(app: FastifyInstance, db: Db) {
     const u = req.user!;
     const b = parse(decideBody, req.body);
     return db.tx(async (t) => {
-      const [r] = await t<{ id: string; status: ReportStatus }>(`SELECT id, status FROM reform_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [Number(req.params.id)]);
+      const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; indicator: string; period: string }>(`SELECT id, status, result, note, indicator, period FROM reform_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [Number(req.params.id)]);
       if (!r) throw new HttpError(404, 'Report not found.');
       const next = NEXT[r.status];
       if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
@@ -169,6 +170,11 @@ export function registerReforms(app: FastifyInstance, db: Db) {
       }
       await t('UPDATE reform_reports SET status = $2, observation = $3 WHERE id = $1', [r.id, next.to, b.decision === 'observation']);
       await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, b.note, u.id]);
+      // an approved Not complied / Partially complied finding gets a corrective action
+      if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
+        const [ind] = await t<{ id: string; reform: string; critical: boolean }>(`SELECT id, reform, critical FROM indicator_master WHERE ulb_id = ${U()} AND kind = 'project' AND code = $1`, [r.indicator]);
+        if (ind) await openAction(t, { source: 'project', report_id: Number(r.id), reform: ind.reform, indicator: r.indicator, indicator_id: Number(ind.id), stretch_code: null, period: r.period, result: r.result, finding: r.note, critical: ind.critical, by: u.id });
+      }
       return { ok: true, status: next.to };
     });
   });

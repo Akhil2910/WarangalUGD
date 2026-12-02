@@ -29,7 +29,7 @@ export const INDICATOR_FREQ: Record<IndicatorFreq, string> = { monthly: 'Every m
  * work stretch at a stage of the works.
  */
 export type IndicatorKind = 'project' | 'work';
-export interface Indicator { id: number; kind: IndicatorKind; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
+export interface Indicator { id: number; kind: IndicatorKind; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean; weight: number | null; critical: boolean }
 /** A stage of the works (the Stages master). "throughout" stages hold checks made all through the works. */
 export interface WorkStage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 
@@ -88,3 +88,25 @@ export function reformPeriods(freq: IndicatorFreq, today: string): { key: string
     return { key: `${f}-Q${qq}`, label: `Q${qq} ${f}-${String((f + 1) % 100).padStart(2, '0')} (${span})` };
   });
 }
+
+// ---------------- scorecard and corrective actions ----------------
+/** Green / Amber / Red, as in the Telangana UCF reform scorecard: no data = grey; any critical Not complied = red;
+ *  otherwise green at 90% or more, amber at 75% or more, red below. */
+export type Rag = 'green' | 'amber' | 'red' | 'grey';
+export const RAG_LABEL: Record<Rag, string> = { green: 'Green', amber: 'Amber', red: 'Red', grey: 'No data' };
+export const RAG_TARGET = 0.9;
+export const RAG_AMBER = 0.75;
+export function ragOf(score: number | null, critical: number): Rag {
+  if (score === null) return 'grey';
+  if (critical > 0) return 'red';
+  return score >= RAG_TARGET ? 'green' : score >= RAG_AMBER ? 'amber' : 'red';
+}
+
+export type ActionSeverity = 'low' | 'medium' | 'high';
+export const ACTION_SEVERITY: Record<ActionSeverity, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+/** Days allowed to put a finding right, by severity (the due date can be changed by the PMU or the Commissioner). */
+export const ACTION_DUE_DAYS: Record<ActionSeverity, number> = { high: 7, medium: 15, low: 30 };
+export type ActionStatus = 'open' | 'done' | 'closed';
+export const ACTION_STATUS: Record<ActionStatus, string> = { open: 'Open', done: 'Done · awaiting check', closed: 'Closed' };
+/** A new action's severity: Not complied on a critical indicator high, Not complied medium, Partially complied low. */
+export const actionSeverity = (result: 'partial' | 'fail', critical: boolean): ActionSeverity => (result === 'fail' ? (critical ? 'high' : 'medium') : 'low');

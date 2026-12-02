@@ -303,6 +303,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
                SELECT $1, no, label, what, records, color, throughout, active FROM stage_master WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO indicator_master (ulb_id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active)
                SELECT $1, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active FROM indicator_master WHERE ulb_id = 1`, [ulb]);
+      await t(`INSERT INTO reform_weights (ulb_id, code, weight) SELECT $1, code, weight FROM reform_weights WHERE ulb_id = 1 ON CONFLICT DO NOTHING`, [ulb]);
       await t(`INSERT INTO users (email, name, designation, role, role_key, areas, password_hash, must_change_password, active, ulb_id)
                VALUES ($1,$2,'System Admin','system_admin','system_admin','{"all":true}',$3,true,true,$4)`, [b.admin.email, b.admin.name, hash, ulb]);
       return ulb;
