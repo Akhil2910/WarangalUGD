@@ -167,11 +167,11 @@ await check('passing many on at once; the list, filters and "needs my action"; M
 });
 
 await check('the reform summary counts each work indicator: due, to report, in the chain, pass / fail', async () => {
-  const s = (await piu.get('/api/work-summary')).json() as { indicators: { id: number; code: string; stage_no: number; due: number; to_report: number; reviewed: number; passed: number; checked_n: number }[] };
+  const s = (await piu.get('/api/work-summary')).json() as { indicators: { id: number; code: string; stage_no: number; due: number; to_report: number; reviewed: number; complied: number; checked_n: number }[] };
   const r = s.indicators.find((x) => x.id === indId)!;
   assert.ok(r.due >= 1);
   assert.equal(r.reviewed, 1);
-  assert.equal(r.passed, 1);
+  assert.equal(r.complied, 1);
   assert.equal(s.indicators.reduce((a, x) => a + x.checked_n, 0), 3);
   // moving the stretch on: what was reported stays, under "earlier"
   assert.equal((await insp.post(`/api/stretches/${CODE}/work-stage`, { to: 4 })).statusCode, 200);
@@ -190,6 +190,22 @@ await check('the older 22-item checklist is off on stretches (no items, no gates
   assert.equal(r.statusCode, 200, r.body);
   card = (await insp.get(`/api/stretches/${CODE}`)).json();
   assert.ok(card.compliance.stages.flatMap((s) => s.items).length > 0);
+});
+
+await check('results: Complied / Partially complied / Not complied / Not applicable; partial and not complied need a note; score counts partial as half', async () => {
+  const d = (await work()).due.find((x) => x.code === 'R01-S1' && x.stage_no === 4)!;
+  assert.equal((await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'partial', files: [await doc()] })).statusCode, 400);
+  assert.equal((await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'pass2', note: 'x', files: [await doc()] })).statusCode, 400);
+  const r = await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'partial', note: 'Back-filled on day 9; rolled', files: [await doc()] });
+  assert.equal(r.statusCode, 200, r.body);
+  const id = r.json().id as number;
+  await pmu.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
+  await comm.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
+  const s = (await piu.get('/api/work-summary')).json() as { indicators: { id: number; partial: number; complied: number; not_complied: number }[] };
+  assert.equal(s.indicators.find((x) => x.id === d.id)!.partial, 1);
+  const { complianceScore } = await import('shared');
+  assert.equal(complianceScore({ complied: 1, partial: 1, not_complied: 0 }), 0.75);
+  assert.equal(complianceScore({ complied: 0, partial: 0, not_complied: 0 }), null);
 });
 
 console.log(`workind: ${passed} checks passed`);

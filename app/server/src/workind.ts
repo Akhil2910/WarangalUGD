@@ -142,8 +142,9 @@ export async function workSummary(q: Q) {
       due, to_report: Math.max(0, due - reportedNow),
       submitted: c((l) => l.status === 'submitted'), checked_n: c((l) => l.status === 'checked'), approved: c((l) => l.status === 'approved'),
       reviewed: c((l) => l.status === 'reviewed'), returned: c((l) => l.status === 'returned'),
-      passed: c((l) => l.result === 'pass' && (l.status === 'approved' || l.status === 'reviewed')),
-      failed: c((l) => l.result === 'fail' && (l.status === 'approved' || l.status === 'reviewed')),
+      complied: c((l) => l.result === 'pass' && (l.status === 'approved' || l.status === 'reviewed')),
+      partial: c((l) => l.result === 'partial' && (l.status === 'approved' || l.status === 'reviewed')),
+      not_complied: c((l) => l.result === 'fail' && (l.status === 'approved' || l.status === 'reviewed')),
     };
   });
 }
@@ -173,7 +174,7 @@ export async function workTasks(q: Q, u: SessionUser) {
 
 // ---------------- schemas ----------------
 const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.string().max(200).default(''), kind: z.enum(['photo', 'document']) });
-const reportBody = z.object({ result: z.enum(['pass', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]) });
+const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]) });
 const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
 const manyBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), note: z.string().trim().max(2000).default('') });
 const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default('') });
@@ -286,7 +287,8 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     const u = req.user!;
     const code = codeOf(req.params);
     const b = parse(reportBody, req.body);
-    if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply yet.');
+    if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply.');
+    if ((b.result === 'partial' || b.result === 'fail') && !b.note) throw new HttpError(400, 'Say what is not met yet.');
     if (b.result !== 'na' && !b.files.length) throw new HttpError(400, 'Attach the evidence (a photo or document).');
     return db.tx(async (t) => {
       const st = await loadStretch(t, code, true);

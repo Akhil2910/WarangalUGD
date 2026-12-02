@@ -50,8 +50,19 @@ export const REPORT_STATUS: Record<PeriodStatus, { label: string; tone: 'ok' | '
   reviewed: { label: 'Reviewed by PDMC', tone: 'ok' },
   returned: { label: 'Returned to the PIU', tone: 'bad' },
 };
-export type ReformResult = 'pass' | 'fail' | 'na';
-export const REFORM_RESULT: Record<ReformResult, string> = { pass: 'Pass', fail: 'Fail', na: 'Not applicable yet' };
+/**
+ * The result of a report against the indicator's rule. Stored keys: 'pass' = Complied, 'partial' = Partially complied,
+ * 'fail' = Not complied, 'na' = Not applicable (the first two keys are kept from the first release; no data is rewritten).
+ */
+export type ReformResult = 'pass' | 'partial' | 'fail' | 'na';
+export const REFORM_RESULT: Record<ReformResult, string> = { pass: 'Complied', partial: 'Partially complied', fail: 'Not complied', na: 'Not applicable' };
+export const RESULT_SHORT: Record<ReformResult, string> = { pass: 'Complied', partial: 'Partial', fail: 'Not complied', na: 'N/A' };
+/** Compliance score: Complied 1, Partially complied 0.5, Not complied 0; Not applicable is left out. */
+export const RESULT_SCORE: Record<Exclude<ReformResult, 'na'>, number> = { pass: 1, partial: 0.5, fail: 0 };
+export function complianceScore(c: { complied: number; partial: number; not_complied: number }): number | null {
+  const n = c.complied + c.partial + c.not_complied;
+  return n ? (c.complied + 0.5 * c.partial) / n : null;
+}
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** The periods that can be reported for an indicator, newest first: 12 months, 4 quarters (April–March year), 3 years, or once. */

@@ -69,9 +69,10 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
       ...rf, indicators, work: work.filter((w) => w.reform === rf.code),
       counts: {
         total: indicators.length,
-        // pass / fail count once the Commissioner has approved the report
-        passed: indicators.filter((i) => i.result === 'pass' && (i.status === 'approved' || i.status === 'reviewed')).length,
-        failed: indicators.filter((i) => i.result === 'fail' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        // results count once the Commissioner has approved the report
+        complied: indicators.filter((i) => i.result === 'pass' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        partial: indicators.filter((i) => i.result === 'partial' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        not_complied: indicators.filter((i) => i.result === 'fail' && (i.status === 'approved' || i.status === 'reviewed')).length,
         waiting: count((s) => s === 'submitted' || s === 'checked' || s === 'approved'),
         reviewed: count((s) => s === 'reviewed'),
         returned: count((s) => s === 'returned'),
@@ -102,7 +103,7 @@ export async function reformTasks(q: Q, u: SessionUser) {
 const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.string().max(200).default(''), kind: z.enum(['photo', 'document']) });
 const reportBody = z.object({
   period: z.string().max(20).default(''),
-  result: z.enum(['pass', 'fail', 'na']),
+  result: z.enum(['pass', 'partial', 'fail', 'na']),
   achieved: z.number().min(0).max(1e12).nullable().default(null),
   out_of: z.number().min(0).max(1e12).nullable().default(null),
   note: z.string().trim().max(3000).default(''),
@@ -127,7 +128,8 @@ export function registerReforms(app: FastifyInstance, db: Db) {
     const ind = (await indicatorsOf(q, 'project')).find((i) => i.code === req.params.code);
     if (!ind) throw new HttpError(404, 'Indicator not found.');
     if (!reformPeriods(ind.freq, indiaDate()).some((p) => p.key === b.period)) throw new HttpError(400, 'That period cannot be reported.');
-    if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply yet.');
+    if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply.');
+    if ((b.result === 'partial' || b.result === 'fail') && !b.note) throw new HttpError(400, 'Say what is not met yet.');
     if (b.result !== 'na' && !b.files.length) throw new HttpError(400, 'Attach the evidence (a document or photo).');
     if (b.achieved !== null && b.out_of !== null && b.achieved > b.out_of) throw new HttpError(400, 'The number achieved is more than the number it is out of.');
     if ((b.achieved === null) !== (b.out_of === null)) throw new HttpError(400, 'Enter both numbers (achieved and out of), or neither.');

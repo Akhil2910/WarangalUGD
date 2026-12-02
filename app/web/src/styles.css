@@ -1625,3 +1625,10 @@ table.grid tr.sel { background: #eff6ff; }
   .ld-nium { height: 32px; }
   .ld-nav nav .ld-signin { padding: 8px 12px; margin-left: 0; }
 }
+
+/* compliance results: complied / partially complied / not complied / not applicable */
+.rf-res.partial { background: #fef3c7; color: #92400e; }
+.rf-pick .chip.res-pass.on { background: #16a34a; border-color: #16a34a; color: #fff; }
+.rf-pick .chip.res-partial.on { background: #d97706; border-color: #d97706; color: #fff; }
+.rf-pick .chip.res-fail.on { background: #dc2626; border-color: #dc2626; color: #fff; }
+.rf-pick .chip.res-na.on { background: #475569; border-color: #475569; color: #fff; }

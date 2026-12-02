@@ -1,6 +1,6 @@
 /** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
 import { useEffect, useMemo, useState } from 'react';
-import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, ROLE_LABEL, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
@@ -13,8 +13,8 @@ interface Report {
 }
 interface Period { key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
 interface Ind { code: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
-export interface WorkSum { id: number; code: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; passed: number; failed: number }
-interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'passed' | 'failed' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
+export interface WorkSum { id: number; code: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; complied: number; partial: number; not_complied: number }
+interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'complied' | 'partial' | 'not_complied' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
@@ -84,8 +84,9 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
   const mine = all.filter(needsMe).length;
   const work = data.reforms.flatMap((r) => r.work);
   const wChain = wsum(work, 'submitted') + wsum(work, 'checked_n') + wsum(work, 'approved');
-  const passed = data.reforms.reduce((a, r) => a + r.counts.passed, 0) + wsum(work, 'passed');
-  const failed = data.reforms.reduce((a, r) => a + r.counts.failed, 0) + wsum(work, 'failed');
+  const tally = (k: 'complied' | 'partial' | 'not_complied') => data.reforms.reduce((a, r) => a + r.counts[k], 0) + wsum(work, k);
+  const res = { complied: tally('complied'), partial: tally('partial'), not_complied: tally('not_complied') };
+  const score = complianceScore(res);
   const text = q.trim().toLowerCase();
   const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.code} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
   const detail = pick ? data.reforms.find((r) => r.code === pick) ?? null : null;
@@ -113,7 +114,7 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
           <div className="rf-kpi"><b>{data.reforms.length}</b><span>Reforms</span></div>
           <div className="rf-kpi"><b>{all.length}</b><span>Project indicators</span></div>
           <div className="rf-kpi"><b>{new Set(work.map((w) => w.code)).size}</b><span>Work indicators · {work.length} stage checks</span></div>
-          <div className="rf-kpi"><b>{passed + failed ? `${Math.round((passed / (passed + failed)) * 100)}%` : '—'}</b><span>Pass rate · {passed} pass, {failed} fail (approved)</span></div>
+          <div className="rf-kpi"><b>{score === null ? '—' : `${Math.round(score * 100)}%`}</b><span>Compliance score · {res.complied} complied, {res.partial} partial, {res.not_complied} not (approved)</span></div>
           <div className="rf-kpi"><b>{n0(r0(data.reforms) + wChain)}</b><span>Awaiting a step in the chain</span></div>
           <button className={`rf-kpi act ${mine ? 'hot' : ''}`} onClick={() => { setPick(null); setStage(stage === 'mine' ? 'all' : 'mine'); }}><b>{mine}</b><span>Need my action ›</span></button>
         </div>
@@ -131,7 +132,7 @@ export function ReformsPage({ focus, onChanged, onOpenWork, onMasters }: { focus
                 <span className="rf-pstep-t">{s.title}</span>
                 <span className="rf-pstep-w">{s.who}</span>
                 {s.key === 0 && ret > 0 && <span className="rf-pstep-x bad-t">{ret} returned</span>}
-                {s.key === 4 && n > 0 && <span className="rf-pstep-x">{done.filter((i) => i.result === 'pass').length} pass · {done.filter((i) => i.result === 'fail').length} fail</span>}
+                {s.key === 4 && n > 0 && <span className="rf-pstep-x">{done.filter((i) => i.result === 'pass').length} complied · {done.filter((i) => i.result === 'partial').length} partial · {done.filter((i) => i.result === 'fail').length} not</span>}
               </button>
             );
           })}
@@ -218,7 +219,7 @@ function IndRow({ i, reform, onOpen }: { i: Ind; reform?: Reform; onOpen: () => 
         <span className="rf-iname">{i.name}</span>
         <span className="muted small">{reform ? `${reform.code} ${reform.title} · ` : ''}{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
       </span>
-      <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{i.result === 'na' ? 'N/A' : REFORM_RESULT[i.result]}</span> : null}</span>
+      <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{RESULT_SHORT[i.result]}</span> : null}</span>
       <span className="rf-steps" title={i.status_label} aria-label={i.status_label}>
         {SHORT.map((s, n) => {
           const cls = n < k ? 'done' : n === k ? (i.status === 'returned' ? 'back' : i.status === 'not_reported' ? 'due' : 'now') : '';
@@ -238,7 +239,7 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
   const codes = [...new Set(rows.map((w) => w.code))];
   return (
     <div className="rf-wt">
-      <div className="rf-wt-h"><span>Indicator</span><span>Due now</span><span>To report</span><span>In approval</span><span>Returned</span><span>Pass / fail</span></div>
+      <div className="rf-wt-h"><span>Indicator</span><span>Due now</span><span>To report</span><span>In approval</span><span>Returned</span><span>Complied · partial · not</span></div>
       {codes.map((c) => {
         const at = rows.filter((w) => w.code === c);
         const s = (k: keyof WorkSum) => wsum(at, k);
@@ -253,7 +254,7 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
             <span data-l="To report" className={s('to_report') ? 'due-t' : 'muted'}>{n0(s('to_report'))}</span>
             <span data-l="In approval" className={chain ? 'wait-t' : 'muted'}>{chain}</span>
             <span data-l="Returned" className={s('returned') ? 'bad-t' : 'muted'}>{s('returned')}</span>
-            <span data-l="Pass / fail"><span className="ok-t">{s('passed')}</span> / <span className={s('failed') ? 'bad-t' : ''}>{s('failed')}</span></span>
+            <span data-l="Complied · partial · not"><span className="ok-t">{s('complied')}</span> · <span className={s('partial') ? 'due-t' : ''}>{s('partial')}</span> · <span className={s('not_complied') ? 'bad-t' : ''}>{s('not_complied')}</span></span>
           </button>
         );
       })}
@@ -375,7 +376,7 @@ export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onD
   };
   const num = (s: string) => (s.trim() === '' ? null : Number(s));
   const send = async () => {
-    if (!result) { setMsg('Choose the result: pass, fail or not applicable yet.'); return; }
+    if (!result) { setMsg('Choose: complied, partially complied, not complied or not applicable.'); return; }
     setBusy(true); setMsg('');
     try {
       const up = files.filter((f) => f.state === 'ok').map((f) => f.up!);
@@ -386,9 +387,9 @@ export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onD
   };
   return (
     <div className="pc-form">
-      <div className="field"><span>Result against the pass rule</span>
+      <div className="field"><span>Compliance against the rule</span>
         <div className="rf-pick">
-          {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip ${result === k ? 'on' : ''}`} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}
+          {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip res-${k} ${result === k ? 'on' : ''}`} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}
         </div>
       </div>
       {numbers && <><div className="rf-nums">
@@ -397,7 +398,7 @@ export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onD
         <span className="rf-pct">{pct(num(a), num(b)) ?? ''}</span>
       </div>
       <p className="muted small">Optional: the numbers from “How it is measured”.</p></>}
-      <label className="field">{result === 'na' ? 'Why it does not apply yet' : 'Note'}<textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <label className="field">{result === 'na' ? 'Why it does not apply (needed)' : result === 'partial' || result === 'fail' ? 'What is not met yet (needed)' : 'Note'}<textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></label>
       <div className="field">
         <span>Evidence {result === 'na' ? '(optional)' : '(needed)'} <span className="muted small">· PDF or photo</span></span>
         <label className="file-pick"><input type="file" multiple accept="application/pdf,image/*" onChange={(e) => { void add(e.target.files); e.target.value = ''; }} /><span className="btn">Choose file…</span></label>

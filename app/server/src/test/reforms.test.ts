@@ -101,12 +101,12 @@ await check('PMU super-checks, Commissioner approves, PDMC reviews; each step re
   assert.deepEqual(p.report!.steps.map((s) => s.by_role), ['piu_officer', 'pmu_officer', 'commissioner', 'pgdmc_officer']);
   assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 409);
   const rf = (await state()).reforms.find((x) => x.code === 'R02')!;
-  assert.equal(rf.counts.passed, 1);
+  assert.equal(rf.counts.complied, 1);
   assert.equal(rf.counts.reviewed, 1);
 });
 
 await check('a return needs a reason, goes back to the PIU, shows in My tasks, and the PIU reports again', async () => {
-  let r = await piu.post('/api/reforms/indicators/R09-S2/report', { period: M, result: 'fail', achieved: 70, out_of: 100, files: [await photo()] });
+  let r = await piu.post('/api/reforms/indicators/R09-S2/report', { period: M, result: 'fail', achieved: 70, out_of: 100, note: '70 of 100 resolved in time', files: [await photo()] });
   const rid = r.json().id;
   assert.equal((await pmu.post(`/api/reforms/reports/${rid}/decide`, { decision: 'return' })).statusCode, 400);
   r = await pmu.post(`/api/reforms/reports/${rid}/decide`, { decision: 'return', note: 'Attach the grievance register extract' });

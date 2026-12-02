@@ -7,7 +7,7 @@
  * - WorkSummary: the dashboard panel, by reform and indicator.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
@@ -72,7 +72,7 @@ function IndList({ rows, onOpen }: { rows: Due[]; onOpen: (id: number) => void }
             <span className="rf-icode">{d.code}</span>
             <span className="wk-what"><b>{d.name}</b><span className="muted small">{d.checked}</span></span>
             <span className="wk-side">
-              {d.report && d.status !== 'returned' && <span className={resChip(d.report.result)}>{d.report.result === 'na' ? 'N/A' : REFORM_RESULT[d.report.result]}</span>}
+              {d.report && d.status !== 'returned' && <span className={resChip(d.report.result)} title={REFORM_RESULT[d.report.result]}>{RESULT_SHORT[d.report.result]}</span>}
               <Dots status={d.status} />
               <span className={chip(d.status)}>{d.status_label}</span>
               {mine && <span className="rf-yours">Your turn</span>}
@@ -249,7 +249,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
                 <td><b>{r.stretch_code}</b><div className="muted small">{r.road_name || '—'} · Zone {r.admin_zone} · Ward {r.ward}</div></td>
                 <td><span className="rf-icode">{r.code}</span> {r.name}</td>
                 <td>{r.stage_no}</td>
-                <td><span className={resChip(r.result)}>{r.result === 'na' ? 'N/A' : REFORM_RESULT[r.result]}</span></td>
+                <td><span className={resChip(r.result)} title={REFORM_RESULT[r.result]}>{RESULT_SHORT[r.result]}</span></td>
                 <td><Dots status={r.status} /><div><span className={chip(r.status)}>{r.status_label}</span></div></td>
                 <td className="small">{fmtTime(r.submitted_at)}</td>
               </tr>
@@ -277,10 +277,10 @@ export function WorkSummary({ onOpen }: { onOpen: (f: WorkFilter) => void }) {
         <button onClick={() => onOpen({ status: 'checked' })}><b>{tot('checked_n')}</b><span>With the Commissioner</span></button>
         <button onClick={() => onOpen({ status: 'approved' })}><b>{tot('approved')}</b><span>With PDMC</span></button>
         <button onClick={() => onOpen({ status: 'returned' })} className={tot('returned') ? 'bad' : ''}><b>{tot('returned')}</b><span>Returned</span></button>
-        <button onClick={() => onOpen({ status: 'reviewed' })}><b>{tot('passed')} / {tot('failed')}</b><span>Pass / fail (approved)</span></button>
+        <button onClick={() => onOpen({ status: 'reviewed' })}><b>{(() => { const sc = complianceScore({ complied: tot('complied'), partial: tot('partial'), not_complied: tot('not_complied') }); return sc === null ? '—' : `${Math.round(sc * 100)}%`; })()}</b><span>Compliance score · {tot('complied')} complied, {tot('partial')} partial, {tot('not_complied')} not</span></button>
       </div>
       <div className="table-wrap"><table className="grid">
-        <thead><tr><th>Indicator</th><th>Stages</th><th className="wk-num">Due now</th><th className="wk-num">To report</th><th className="wk-num">In approval</th><th className="wk-num">Pass</th><th className="wk-num">Fail</th></tr></thead>
+        <thead><tr><th>Indicator</th><th>Stages</th><th className="wk-num">Due now</th><th className="wk-num">To report</th><th className="wk-num">In approval</th><th className="wk-num">Complied</th><th className="wk-num">Partial</th><th className="wk-num">Not complied</th></tr></thead>
         <tbody>
           {codes.map((c) => {
             const at = d.indicators.filter((i) => i.code === c);
@@ -292,8 +292,9 @@ export function WorkSummary({ onOpen }: { onOpen: (f: WorkFilter) => void }) {
                 <td className="wk-num">{s('due').toLocaleString('en-IN')}</td>
                 <td className="wk-num">{s('to_report').toLocaleString('en-IN')}</td>
                 <td className="wk-num">{s('submitted') + s('checked_n') + s('approved')}</td>
-                <td className="wk-num">{s('passed')}</td>
-                <td className="wk-num">{s('failed')}</td>
+                <td className="wk-num">{s('complied')}</td>
+                <td className="wk-num">{s('partial')}</td>
+                <td className="wk-num">{s('not_complied')}</td>
               </tr>
             );
           })}
