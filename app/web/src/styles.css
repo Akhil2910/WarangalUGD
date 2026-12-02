@@ -1523,7 +1523,7 @@ table.grid tr.sel { background: #eff6ff; }
 .ld-nav nav .ld-signin { white-space: nowrap; background: #fff; color: #0b1838; font-weight: 700; padding: 8px 16px; margin-left: 6px; }
 .ld-nav nav .ld-signin:hover { background: #e0f2fe; color: #0b1838; }
 
-.ld-hero { padding: clamp(40px, 9vh, 110px) clamp(16px, 4vw, 56px) 40px; max-width: 1180px; animation: ld-up 0.7s ease-out both; }
+.ld-hero { padding: clamp(40px, 9vh, 110px) clamp(16px, 4vw, 56px) 40px; max-width: 1180px; }
 .ld-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 0.78rem; font-weight: 600; color: #bae6fd; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 999px; padding: 5px 12px; }
 .ld-pill i { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; animation: ld-pulse 2s infinite; }
 .ld-hero h1 { margin: 18px 0 16px; font-size: clamp(2rem, 5.2vw, 3.9rem); line-height: 1.05; letter-spacing: -0.025em; color: #fff; font-weight: 800; }
@@ -1547,7 +1547,7 @@ table.grid tr.sel { background: #eff6ff; }
 .ld-sec-h p { margin: 0; color: #94a3b8; line-height: 1.6; }
 
 .ld-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.ld-proj { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 20px; border-radius: 18px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03)); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s; animation: ld-up 0.6s ease-out both; }
+.ld-proj { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 20px; border-radius: 18px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03)); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s; }
 .ld-proj:hover { transform: translateY(-4px); border-color: rgba(125, 211, 252, 0.45); box-shadow: 0 18px 40px rgba(2, 6, 23, 0.5); }
 .ld-proj.live { background: linear-gradient(160deg, rgba(37, 99, 235, 0.32), rgba(124, 58, 237, 0.2) 60%, rgba(255, 255, 255, 0.04)); border-color: rgba(125, 211, 252, 0.45); }
 .ld-proj-top { display: flex; justify-content: space-between; align-items: center; }
@@ -1600,3 +1600,48 @@ table.grid tr.sel { background: #eff6ff; }
 .rf3 .rf-kpi { align-items: flex-start; justify-content: flex-start; }
 .rf3 .rf-pstep { justify-content: flex-start; }
 .rf3 .rf-wt-r { justify-content: stretch; }
+
+/* ---------- Landing background v2: corridor network ---------- */
+.ld-bg.cor { background: radial-gradient(1400px 900px at 78% 35%, #0d2f63 0%, #071a3d 45%, #040c22 100%); }
+.ld-aurora { position: absolute; border-radius: 50%; filter: blur(110px); mix-blend-mode: screen; opacity: 0.55; animation: ld-float 22s ease-in-out infinite alternate; }
+.ld-aurora.a1 { width: 760px; height: 520px; right: -160px; top: -200px; background: radial-gradient(closest-side, #1e6fd9, transparent); }
+.ld-aurora.a2 { width: 640px; height: 520px; left: -220px; bottom: -220px; background: radial-gradient(closest-side, #0e9fb8, transparent); animation-delay: -8s; }
+.ld-aurora.a3 { width: 520px; height: 420px; left: 48%; top: 52%; background: radial-gradient(closest-side, #6d28d9, transparent); opacity: 0.35; animation-delay: -15s; }
+.ld-map { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ld-contours path { fill: none; stroke: rgba(125, 211, 252, 0.16); stroke-width: 1.2; }
+.ld-contours path:nth-child(4n) { stroke: rgba(125, 211, 252, 0.3); stroke-width: 1.6; }
+.ld-band { fill: none; stroke: rgba(56, 189, 248, 0.1); stroke-width: 140; stroke-linecap: round; }
+.ld-link { fill: none; stroke-linecap: round; }
+.ld-link.main { stroke: url(#ldLink); stroke-width: 4; stroke-dasharray: 3 12; filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.9)); animation: ld-dash 5s linear infinite; }
+.ld-link.main.d2 { animation-duration: 6.5s; }
+.ld-link.main.d3 { stroke-width: 1.6; opacity: 0.45; animation-duration: 9s; }
+.ld-link.site { stroke: rgba(125, 211, 252, 0.45); stroke-width: 1.3; stroke-dasharray: 3 5; }
+.ld-site { fill: #bae6fd; filter: drop-shadow(0 0 4px #38bdf8); animation: ld-blink 3s ease-in-out infinite; }
+.ld-core { fill: #f0f9ff; filter: drop-shadow(0 0 8px #38bdf8); }
+.ld-ring { fill: none; stroke: #7dd3fc; stroke-width: 1.6; transform-box: fill-box; transform-origin: center; animation: ld-ring 3.2s ease-out infinite; }
+.ld-halo { transform-box: fill-box; transform-origin: center; animation: ld-breathe 4s ease-in-out infinite; }
+.ld-city text { fill: #e0f2fe; font-size: 17px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; paint-order: stroke; stroke: rgba(4, 12, 34, 0.85); stroke-width: 4px; }
+.ld-vignette { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 12, 34, 0.88) 0%, rgba(4, 12, 34, 0.5) 34%, rgba(4, 12, 34, 0) 58%), linear-gradient(180deg, rgba(4, 12, 34, 0) 55%, rgba(4, 12, 34, 0.9) 100%); }
+@keyframes ld-ring { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes ld-breathe { 0%, 100% { transform: scale(0.9); opacity: 0.35; } 50% { transform: scale(1.15); opacity: 0.6; } }
+@keyframes ld-blink { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+
+/* satellite variant: brighter, colour-graded */
+.ld-bg.sat .ld-img { filter: saturate(1.35) brightness(0.95) contrast(1.08) hue-rotate(-8deg); }
+.ld-bg.sat::after { background: linear-gradient(90deg, rgba(4, 12, 34, 0.86) 0%, rgba(4, 12, 34, 0.45) 45%, rgba(8, 47, 73, 0.15) 100%), linear-gradient(180deg, rgba(4, 12, 34, 0.1) 40%, rgba(4, 12, 34, 0.92) 100%); }
+
+/* NIUM logo */
+.ld-brand { gap: 12px; }
+.ld-nium { height: 44px; width: auto; display: block; background: #fff; border-radius: 8px; padding: 4px 8px; box-shadow: 0 4px 14px rgba(2, 6, 23, 0.35); }
+.ld-brand-sep { width: 1px; height: 30px; background: rgba(255, 255, 255, 0.25); }
+.ld-nium[style*='none'] + .ld-brand-sep { display: none; }
+.ld-nium.foot { height: 30px; padding: 3px 6px; }
+
+@media (max-width: 640px) {
+  .ld-nium { height: 32px; }
+  .ld-brand-sep { display: none; }
+  .ld-map { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ld-aurora, .ld-link.main, .ld-site, .ld-ring, .ld-halo { animation: none !important; }
+}

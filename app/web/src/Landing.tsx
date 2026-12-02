@@ -3,6 +3,12 @@
  * The Warangal UGD Tracker opens the sign-in; the other projects are listed (edit PROJECTS below as each comes on line).
  */
 import type { ReactNode } from 'react';
+import { LandingBg } from './LandingBg.tsx';
+
+/** Background design: the corridor network (default) or the satellite image (?bg=satellite), for comparing. */
+const BG: 'corridor' | 'satellite' = new URLSearchParams(location.search).get('bg') === 'satellite' ? 'satellite' : 'corridor';
+/** The NIUM logo, served from web/public; hidden if the file is missing. */
+const NIUM_LOGO = '/nium-logo.png';
 
 interface Project { key: string; name: string; place: string; text: string; live: boolean; icon: ReactNode }
 
@@ -51,21 +57,15 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
   const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   return (
     <div className="ld">
-      <div className="ld-bg" aria-hidden>
-        <div className="ld-img" />
-        <div className="ld-glow g1" /><div className="ld-glow g2" /><div className="ld-glow g3" />
-        <div className="ld-grid" />
-        <svg className="ld-flow" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
-          <path d="M-50 700 C 300 640 560 760 860 650 S 1320 540 1650 600" />
-          <path d="M-50 420 C 260 470 540 360 820 430 S 1280 500 1650 400" />
-          <path d="M260 -50 C 330 260 240 520 400 760 S 520 940 470 1050" />
-          <path d="M1180 -50 C 1120 280 1260 480 1170 720 S 1090 920 1200 1050" />
-          <path d="M860 650 C 920 560 790 500 820 430" className="thin" />
-        </svg>
-      </div>
+      <LandingBg variant={BG} />
 
       <header className="ld-nav">
-        <div className="ld-brand"><img src="/icon.svg" alt="" width={34} height={34} /><span><b>Compliance Monitoring System</b><small>Urban projects · Telangana</small></span></div>
+        <div className="ld-brand">
+          <img className="ld-nium" src={NIUM_LOGO} alt="NIUM" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          <span className="ld-brand-sep" aria-hidden />
+          <img src="/icon.svg" alt="" width={34} height={34} />
+          <span><b>Compliance Monitoring System</b><small>Urban projects · Telangana</small></span>
+        </div>
         <nav>
           <button onClick={() => go('ld-projects')}>Projects</button>
           <button onClick={() => go('ld-how')}>How it works</button>
@@ -122,9 +122,10 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
       </main>
 
       <footer className="ld-foot">
+        <img className="ld-nium foot" src={NIUM_LOGO} alt="NIUM" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
         <span>Compliance Monitoring System</span>
         <a href="/g/status">Citizen complaint status</a>
-        <span className="ld-credit">Background: Sentinel-2 cloudless 2016 by EOX (Copernicus data)</span>
+        {BG === 'satellite' && <span className="ld-credit">Background: Sentinel-2 cloudless 2016 by EOX (Copernicus data)</span>}
       </footer>
     </div>
   );
