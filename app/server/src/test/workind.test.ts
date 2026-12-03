@@ -208,6 +208,20 @@ await check('results: Complied / Partially complied / Not complied / Not applica
   assert.equal(complianceScore({ complied: 0, partial: 0, not_complied: 0 }), null);
 });
 
+await check("masters: the System Admin can add and change them too; read-only users are told who can", async () => {
+  // the admin changed its first password in the checklist check above; sign in with the new one
+  const lr = await app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { email: 'admin@gwmc.local', password: 'test-password-123' } });
+  const ck = `wgl_session=${lr.cookies.find((c) => c.name === 'wgl_session')!.value}`;
+  const admin = { get: (url: string) => app.inject({ url, headers: { cookie: ck } }), post: (url: string, payload: unknown) => app.inject({ method: 'POST', url, headers: { ...H, cookie: ck }, payload: payload as object }) };
+  const m = (await admin.get('/api/masters')).json() as { can_edit: boolean; editors: string[] };
+  assert.equal(m.can_edit, true);
+  const r = await admin.post('/api/masters/indicators', { kind: 'project', code: 'R04-P9', reform: 'R04', name: 'Traffic plan approved by police', freq: 'quarterly' });
+  assert.equal(r.statusCode, 200, r.body);
+  const v = (await piu.get('/api/masters')).json() as { can_edit: boolean; editors: string[] };
+  assert.equal(v.can_edit, false);
+  for (const who of ['PMU', 'Commissioner', 'System Admin']) assert.ok(v.editors.some((e) => e.includes(who)), who);
+});
+
 console.log(`workind: ${passed} checks passed`);
 await app.close();
 await db.close();

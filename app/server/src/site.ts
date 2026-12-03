@@ -147,6 +147,33 @@ const pipeBody = z.object({
 });
 const DPR_ID = z.string().regex(/^P\d{6}$/, 'Unknown DPR pipe.');
 
+/** Make a work stretch from site pipes and / or DPR pipes (the route below and the test-data tool use it). */
+interface StretchPoint { lat: number; lon: number; code?: string }
+export interface NewStretch { name: string; pipes: number[]; dpr_pipes: string[]; start_point?: StretchPoint; end_point?: StretchPoint }
+export async function createSiteStretch(t: Q, u: SessionUser, b: NewStretch) {
+  const f = await stretchFields(t, b.pipes, b.dpr_pipes);
+  if (!canDraw(u, f)) throw new HttpError(403, DRAW_ROLES);
+  const taken = await t<{ pipe_id: string; stretch_code: string }>('SELECT pipe_id, stretch_code FROM stretch_pipes WHERE pipe_id = ANY($1::text[])', [f.codes]);
+  if (taken.length) throw new HttpError(400, `Already in a work stretch: ${taken.slice(0, 10).map((x) => `${x.pipe_id} (${x.stretch_code})`).join(', ')}.`);
+  const n = await nextNo(t, 'stretches', '-S(\\d+)$');
+  const code = `${curPrefix()}W${f.ward}-S${String(n).padStart(3, '0')}`;
+  await t(
+    `INSERT INTO stretches (code, ward, admin_zone, catchment, road_name, length_m, planned_manholes, dia_m, max_dia_mm, max_depth_m, geom, pipes, manholes, status, source, updated_by, start_point, end_point, ulb_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'site',$15,$16,$17,${U()})`,
+    [code, f.ward, f.admin_zone, f.catchment, b.name, f.length_m, f.planned_manholes, JSON.stringify(f.dia_m), f.max_dia_mm, f.max_depth_m,
+      JSON.stringify(f.geom), JSON.stringify(f.pipes), JSON.stringify(f.manholes), JSON.stringify(EMPTY_STATUS), u.id,
+      JSON.stringify(b.start_point ? { code: b.start_point.code ?? '', ...b.start_point, typed: true } : f.start_point),
+      JSON.stringify(b.end_point ? { code: b.end_point.code ?? '', ...b.end_point, typed: true } : f.end_point)]);
+  await t('INSERT INTO stretch_pipes (pipe_id, stretch_code) SELECT unnest($1::text[]), $2', [f.codes, code]);
+  await t(`INSERT INTO stretch_history (stretch_code, version, kind, by_user, changes, snapshot, note)
+           VALUES ($1, 1, 'created', $2, $3, $4, $5)`,
+    [code, u.id, JSON.stringify([{ field: 'created', label: 'Work stretch made', from: '', to: `${f.codes.length} pipe(s), ${Math.round(f.length_m)} m${f.pieces > 1 ? `, in ${f.pieces} separate pieces` : ''}` }]),
+      JSON.stringify({ status: EMPTY_STATUS, approval: 'none', stage: 'not_started' }), b.name]);
+  await event(t, u.id, 'stretch_created', { code, pipes: f.codes });
+  await refresh(t, code, u.id);
+  return { code, pieces: f.pieces };
+    }
+
 export function registerSite(app: FastifyInstance, db: Db) {
   const q: Q = db.query.bind(db);
 
@@ -315,29 +342,7 @@ export function registerSite(app: FastifyInstance, db: Db) {
   app.post('/api/site/stretches', async (req) => {
     const u = req.user!;
     const b = parse(stretchBody, req.body);
-    const out = await db.tx(async (t) => {
-      const f = await stretchFields(t, b.pipes, b.dpr_pipes);
-      if (!canDraw(u, f)) throw new HttpError(403, DRAW_ROLES);
-      const taken = await t<{ pipe_id: string; stretch_code: string }>('SELECT pipe_id, stretch_code FROM stretch_pipes WHERE pipe_id = ANY($1::text[])', [f.codes]);
-      if (taken.length) throw new HttpError(400, `Already in a work stretch: ${taken.slice(0, 10).map((x) => `${x.pipe_id} (${x.stretch_code})`).join(', ')}.`);
-      const n = await nextNo(t, 'stretches', '-S(\\d+)$');
-      const code = `${curPrefix()}W${f.ward}-S${String(n).padStart(3, '0')}`;
-      await t(
-        `INSERT INTO stretches (code, ward, admin_zone, catchment, road_name, length_m, planned_manholes, dia_m, max_dia_mm, max_depth_m, geom, pipes, manholes, status, source, updated_by, start_point, end_point, ulb_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'site',$15,$16,$17,${U()})`,
-        [code, f.ward, f.admin_zone, f.catchment, b.name, f.length_m, f.planned_manholes, JSON.stringify(f.dia_m), f.max_dia_mm, f.max_depth_m,
-          JSON.stringify(f.geom), JSON.stringify(f.pipes), JSON.stringify(f.manholes), JSON.stringify(EMPTY_STATUS), u.id,
-          JSON.stringify(b.start_point ? { code: b.start_point.code ?? '', ...b.start_point, typed: true } : f.start_point),
-          JSON.stringify(b.end_point ? { code: b.end_point.code ?? '', ...b.end_point, typed: true } : f.end_point)]);
-      await t('INSERT INTO stretch_pipes (pipe_id, stretch_code) SELECT unnest($1::text[]), $2', [f.codes, code]);
-      await t(`INSERT INTO stretch_history (stretch_code, version, kind, by_user, changes, snapshot, note)
-               VALUES ($1, 1, 'created', $2, $3, $4, $5)`,
-        [code, u.id, JSON.stringify([{ field: 'created', label: 'Work stretch made', from: '', to: `${f.codes.length} pipe(s), ${Math.round(f.length_m)} m${f.pieces > 1 ? `, in ${f.pieces} separate pieces` : ''}` }]),
-          JSON.stringify({ status: EMPTY_STATUS, approval: 'none', stage: 'not_started' }), b.name]);
-      await event(t, u.id, 'stretch_created', { code, pipes: f.codes });
-      await refresh(t, code, u.id);
-      return { code, pieces: f.pieces };
-    });
+    const out = await db.tx((t) => createSiteStretch(t, u, b));
     return { ok: true, ...out };
   });
 

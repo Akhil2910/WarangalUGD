@@ -1826,3 +1826,5 @@ table.grid tr.sel { background: #eff6ff; }
 .sc-dl { display: flex; gap: 8px; flex-wrap: wrap; }
 .sc-head > .ms-btn, .sc-dl .ms-btn { text-decoration: none; }
 @media (max-width: 760px) { .wk-pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ms-lock { display: flex; gap: 10px; align-items: flex-start; background: #fffbeb; border: 1px solid #fde68a; color: #78350f; border-radius: 10px; padding: 10px 14px; font-size: 0.86rem; line-height: 1.5; }
+.ms-lock svg { flex: none; margin-top: 2px; }

@@ -87,7 +87,7 @@ const DEFAULTS: Record<Action, Role[]> = {
   'reform.check': ['pmu_officer'],
   'reform.approve': ['commissioner'],
   'reform.review': ['pgdmc_officer'],
-  'reform.masters': ['pmu_officer', 'commissioner'],
+  'reform.masters': ['pmu_officer', 'commissioner', 'system_admin', 'super_admin'],
   'stage.set': FIELD,
   'action.manage': ['pmu_officer', 'commissioner'],
   'issue.report': FIELD,

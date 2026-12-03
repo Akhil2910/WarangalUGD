@@ -13,7 +13,7 @@ import { Icon } from '../ui.tsx';
 
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean; weight: number | null; critical: boolean }
-interface Data { reforms: { code: string; title: string; summary: string }[]; weights: Record<string, number>; stages: Stage[]; indicators: Ind[]; can_edit: boolean }
+interface Data { reforms: { code: string; title: string; summary: string }[]; weights: Record<string, number>; stages: Stage[]; indicators: Ind[]; can_edit: boolean; editors?: string[] }
 type Tab = 'reforms' | 'library' | 'stages';
 
 export function MastersPage({ onChanged }: { onChanged: () => void }) {
@@ -42,9 +42,12 @@ export function MastersPage({ onChanged }: { onChanged: () => void }) {
         </div>
       </div>
 
+      {!d.can_edit && (
+        <div className="ms-lock"><Icon name="info" size={16} /><span><b>Read only for your role.</b> Adding and changing reforms, indicators and stages is open to: {d.editors?.length ? d.editors.join(', ') : 'PMU Officer, Commissioner, System Admin'}. The System Admin can give it to other roles in Admin → Roles and permissions (“Add and change the masters”).</span></div>
+      )}
       {tab === 'reforms' && (
         <>
-          <div className="ms-note"><Icon name="info" size={16} /><span>The 12 reforms, each with its <b>weight</b> in the portfolio compliance index (from the Telangana UCF reform list). Weights must add up to 100%. {d.can_edit ? '' : 'Read only: the PMU Officer or the Commissioner keeps the masters.'}</span></div>
+          <div className="ms-note"><Icon name="info" size={16} /><span>The 12 reforms, each with its <b>weight</b> in the portfolio compliance index (from the Telangana UCF reform list). Weights must add up to 100%.</span></div>
           <div className="ms-bar">
             <span className={`ms-chip ${Math.abs(total - 100) < 0.05 ? 'ok' : 'bad'}`}><i />Weights total {Math.round(total * 100) / 100}%</span>
             <span className="grow" />

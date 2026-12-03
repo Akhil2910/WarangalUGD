@@ -12,11 +12,11 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { REFORMS, REPORT_STATUS, STAGES, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type WorkStage } from 'shared';
+import { REFORMS, REPORT_STATUS, ROLE_LABEL, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
-import { has } from './perms.ts';
+import { has, roleEntry } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { openAction } from './actions.ts';
 import { evidenceChecks } from './evidence.ts';
@@ -39,6 +39,15 @@ export async function indicatorsOf(q: Q, kind: 'project' | 'work' | null, all = 
     `SELECT id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active, weight, critical FROM indicator_master
      WHERE ulb_id = ${U()} ${kind ? `AND kind = '${kind}'` : ''} ${all ? '' : 'AND active'} ORDER BY reform, code, stage_no NULLS FIRST, sort`);
   return rows.map((r) => ({ ...r, id: Number(r.id), weight: r.weight === null || r.weight === undefined ? null : Number(r.weight) }));
+}
+
+/** The roles of this ULB that have an action (from the permission grid, or the role's defaults). */
+async function editorsOf(q: Q, action: Action): Promise<string[]> {
+  const roles = await q<{ key: string; label: string; base_role: string }>(`SELECT key, label, base_role FROM roles WHERE ulb_id = ${U()} AND active ORDER BY sort, label`);
+  const list = roles.length ? roles : (Object.keys(ROLE_LABEL) as Role[]).map((k) => ({ key: k, label: ROLE_LABEL[k], base_role: k }));
+  const out: string[] = [];
+  for (const r of list) if ((await roleEntry(q, U(), r.key, r.base_role as Role)).grants.includes(action)) out.push(r.label);
+  return out;
 }
 
 /** Each reform's weight (%) in the portfolio compliance index; a reform with no row weighs 0. */
@@ -220,6 +229,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
   // ---------- masters ----------
   app.get('/api/masters', async (req) => ({
     reforms: REFORMS, weights: await reformWeights(q), stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
+    editors: await editorsOf(q, 'reform.masters'),
   }));
 
   /** The reforms' weights in the portfolio index; they must add up to 100%. */
