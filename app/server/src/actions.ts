@@ -36,7 +36,7 @@ export async function openAction(t: Q, a: NewAction) {
 interface Row {
   id: string; source: 'project' | 'work'; report_id: string; reform: string; indicator: string; indicator_id: string | null; stretch_code: string | null;
   period: string; result: string; finding: string; severity: ActionSeverity; owner_id: string | null; owner_name: string | null; due_date: unknown;
-  status: ActionStatus; closure_note: string; closure_files: { id: string; name: string; kind: string }[]; created_at: unknown; done_at: unknown; done_by: string | null;
+  status: ActionStatus; closure_note: string; closure_files: { id: string; name: string; kind: string }[]; created_at: unknown; done_at: unknown; done_by: string | null; done_by_name: string | null;
   closed_at: unknown; ind_name: string | null; road_name: string | null;
 }
 const dateOf = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').slice(0, 10));
@@ -52,7 +52,7 @@ function shape(r: Row, u: SessionUser, today = indiaDate()) {
     id: Number(r.id), ref: `CA-${String(r.id).padStart(4, '0')}`, source: r.source, report_id: Number(r.report_id), reform: r.reform, indicator: r.indicator,
     indicator_name: r.ind_name ?? '', stretch_code: r.stretch_code, road_name: r.road_name, period: r.period, result: r.result, finding: r.finding,
     severity: r.severity, owner_id: r.owner_id, owner_name: r.owner_name, due_date: due, status: r.status, status_label: ACTION_STATUS[r.status],
-    overdue: r.status !== 'closed' && due < today, ageing: daysBetween(opened, end), closure_note: r.closure_note, closure_files: r.closure_files,
+    overdue: r.status !== 'closed' && due < today, ageing: daysBetween(opened, end), done_at: iso(r.done_at), done_by_name: r.done_by_name, closure_note: r.closure_note, closure_files: r.closure_files,
     can: {
       manage: manage && r.status !== 'closed',
       done: mineToDo,
@@ -62,8 +62,8 @@ function shape(r: Row, u: SessionUser, today = indiaDate()) {
   };
 }
 
-const SELECT = `SELECT a.*, o.name AS owner_name, i.name AS ind_name, s.road_name FROM corrective_actions a
-  LEFT JOIN users o ON o.id = a.owner_id
+const SELECT = `SELECT a.*, o.name AS owner_name, d.name AS done_by_name, i.name AS ind_name, s.road_name FROM corrective_actions a
+  LEFT JOIN users o ON o.id = a.owner_id LEFT JOIN users d ON d.id = a.done_by
   LEFT JOIN LATERAL (SELECT name FROM indicator_master m WHERE m.ulb_id = a.ulb_id AND m.code = a.indicator ORDER BY (m.id = a.indicator_id) DESC, m.id LIMIT 1) i ON true
   LEFT JOIN stretches s ON s.code = a.stretch_code AND s.ulb_id = a.ulb_id`;
 
@@ -84,8 +84,8 @@ export async function actionTasks(q: Q, u: SessionUser) {
     tasks.push({ kind: 'action', tone: due < today ? 'bad' : 'due', title: `Put right: ${r.indicator} ${r.ind_name ?? ''}`.trim(), detail: `CA-${String(r.id).padStart(4, '0')} · ${r.stretch_code ?? (r.period || 'project')} · due ${due}`, due, link: { type: 'action', id: String(r.id) } });
   }
   if (has(u, 'action.manage') || has(u, 'reform.check')) {
-    const [d] = await q<{ n: string }>(`SELECT count(*) AS n FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'done' AND coalesce(done_by::text, '') <> $1`, [u.id]);
-    if (Number(d.n)) tasks.push({ kind: 'action', tone: 'wait', title: `Check and close: ${d.n} corrective action${Number(d.n) === 1 ? '' : 's'} marked done`, detail: 'Corrective actions', due: null, n: Number(d.n), link: { type: 'action', status: 'done' } });
+    const [d] = await q<{ n: string; since: unknown }>(`SELECT count(*) AS n, min(done_at) AS since FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'done' AND coalesce(done_by::text, '') <> $1`, [u.id]);
+    if (Number(d.n)) tasks.push({ kind: 'action', tone: 'wait', title: `Check and close: ${d.n} corrective action${Number(d.n) === 1 ? '' : 's'} marked done`, detail: 'Corrective actions', due: null, n: Number(d.n), since: iso(d.since), link: { type: 'action', status: 'done' } });
   }
   if (has(u, 'action.manage')) {
     const [o] = await q<{ n: string }>(`SELECT count(*) AS n FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'open' AND due_date < $1::date`, [today]);

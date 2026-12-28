@@ -24,11 +24,11 @@ type Totals = { excavation_m: number; pipe_m: number; bedding_m: number; manhole
 
 const chip = (s: Entry['status']) => (s === 'accepted' ? 'ok' : s === 'returned' ? 'bad' : 'wait');
 const stLabel = (s: Entry['status']) => DAILY_STATUS.find((x) => x.key === s)!.label;
-const hLabel = (k: string) => HINDRANCES.find((h) => h.key === k)?.label ?? k;
+export const hLabel = (k: string) => HINDRANCES.find((h) => h.key === k)?.label ?? k;
 const mLabel = (k: string) => MACHINES.find((m) => m.key === k)?.label ?? k;
 
 /** One line saying what was done. */
-function workLine(q: DailyQuantities) {
+export function workLine(q: DailyQuantities) {
   const parts: string[] = [];
   const p = pipeTotal(q);
   if (p) parts.push(`${nf(p, 1)} m pipe${Object.keys(q.pipe).length > 1 ? ` (${Object.entries(q.pipe).filter(([, v]) => v).map(([d, v]) => `${d} mm ${nf(v, 1)}`).join(', ')})` : ''}`);
@@ -39,7 +39,7 @@ function workLine(q: DailyQuantities) {
   for (const f of QUANTITY_FIELDS) { const v = Number(q[f.key as keyof DailyQuantities]) || 0; if (v) parts.push(`${nf(v, 1)} ${say[f.key][v === 1 ? 0 : 1]}`); }
   return parts.join(' · ') || 'No quantities';
 }
-const people = (l: Record<string, number>) => Object.values(l ?? {}).reduce((a, b) => a + (+b || 0), 0);
+export const people = (l: Record<string, number>) => Object.values(l ?? {}).reduce((a, b) => a + (+b || 0), 0);
 
 // ---------------- on the work stretch card ----------------
 export function DailyTab({ code, meId, onChanged }: { code: string; meId: string; onChanged: () => void }) {

@@ -522,7 +522,7 @@ export function registerWorks(app: FastifyInstance, db: Db) {
       baseParams);
     return {
       total: rows.length ? Number(rows[0].total) : 0,
-      rows: rows.map(({ total: _t, ...r }) => ({ ...r, updated_at: iso(r.updated_at) })),
+      rows: rows.map(({ total: _t, ...r }) => ({ ...r, updated_at: iso(r.updated_at), can_approve: r.approval === 'pending' && can(req.user!, { admin_zone: r.admin_zone as string, ward: r.ward as number }).approve })),
       by_stage: stages.map((s) => ({ stage: s.stage, n: Number(s.n), km: Number(s.km) })),
       by_theme: themes.map((s) => ({ theme: s.theme, n: Number(s.n), km: Number(s.km) })),
       waiting: { approvals: Number(waiting[0].approvals), verifications: Number(waiting[0].verifications) },

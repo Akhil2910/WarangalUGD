@@ -7,7 +7,7 @@ import { countOf as count, greeting, TaskRows, type Task } from './MyTasks.tsx';
 type Ages = Record<string, { n: number; oldest_days: number | null }>;
 interface Dash { overall: { works: { count: number; km: number; pipe_laid_m: number; restored_m: number; manholes_planned: number; manholes_built: number }; issues: { open: number; overdue: number }; grievances: { open: number; overdue: number } } }
 interface Data { pipe: { project: Ages; work: Ages } | null; toReport: number | null; dash: Dash['overall'] | null; actions: { open: number; late: number } | null; /** timed activities that are late, whoever does them */ timed: { late: number; longest: number } | null }
-export type HomePage = 'timed' | 'issues' | 'grievances' | 'actions' | 'reforms' | 'wreports' | 'works' | 'dashboard';
+export type HomePage = 'verify' | 'timed' | 'issues' | 'grievances' | 'actions' | 'reforms' | 'wreports' | 'works' | 'dashboard';
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
@@ -49,7 +49,7 @@ export function PmuHome({ tasks, name, refresh, onGo, onPage }: { tasks: Task[];
       </div>
       {failed && <p className="error">Some figures could not be loaded. Refresh the page to try again.</p>}
       <div className="hm-kpis">
-        {kpi('To verify', count(wait), 'waiting for you', () => jump('hm-wait'), wait.length ? 'wait-t' : '')}
+        {kpi('To verify', count(wait), 'waiting for you', () => onPage('verify'), wait.length ? 'wait-t' : '')}
         {kpi('Late or returned', count(bad), d.timed ? `in your list, ${d.timed.late} timed activit${d.timed.late === 1 ? 'y' : 'ies'} late in all` : 'in your list', () => jump('hm-late'), bad.length ? 'bad-t' : '')}
         {kpi('Open issues', d.dash?.issues.open, d.dash ? `${d.dash.issues.overdue} past the due date` : '', () => onPage('issues'))}
         {kpi('Corrective actions', d.actions?.open, d.actions ? `${d.actions.late} past the due date` : '', () => onPage('actions'))}
@@ -57,7 +57,7 @@ export function PmuHome({ tasks, name, refresh, onGo, onPage }: { tasks: Task[];
       </div>
       <div className="hm-cols">
         <div className="hm-col">
-          <section className="dsec" id="hm-wait"><h3>Waiting for you</h3>{wait.length ? <TaskRows list={wait} tone="wait" onGo={onGo} /> : <p className="muted small">Nothing to verify now.</p>}</section>
+          <section className="dsec" id="hm-wait"><div className="dsec-head"><h3>Waiting for you</h3>{wait.length > 0 && <button className="ms-btn sm" onClick={() => onPage('verify')}>Verify them all</button>}</div>{wait.length ? <TaskRows list={wait} tone="wait" onGo={onGo} /> : <p className="muted small">Nothing to verify now.</p>}</section>
           <section className="dsec" id="hm-late"><div className="dsec-head"><h3>Late, returned or passed up to you</h3><button className="ms-btn sm" onClick={() => onPage('timed')}>Timed activities</button></div>{bad.length > 0 && <TaskRows list={bad} tone="bad" onGo={onGo} />}
             {!bad.length && <p className="muted small">Nothing late has been passed up to you.</p>}
             {!!d.timed?.late && !tasks.some((t) => t.link.type === 'timed' && t.tone === 'bad') && <TaskRows tone="due" onGo={() => onPage('timed')} list={[{ kind: 'timed', tone: 'due', title: `${d.timed.late} timed activit${d.timed.late === 1 ? 'y is' : 'ies are'} late on the project`, detail: `The longest by ${d.timed.longest} day${d.timed.longest === 1 ? '' : 's'}. See who has to act`, due: null, link: {} }]} />}</section>

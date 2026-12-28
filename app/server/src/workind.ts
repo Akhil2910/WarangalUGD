@@ -184,7 +184,7 @@ export async function workTasks(q: Q, u: SessionUser) {
     const next = NEXT[status]!;
     if (!has(u, next.action)) continue;
     const [r] = await q<{ n: string }>(
-      `SELECT count(*) AS n FROM work_reports r WHERE r.ulb_id = ${U()} AND r.status = $1
+      `SELECT count(*) AS n FROM work_reports r JOIN stretches st ON st.code = r.stretch_code AND st.ulb_id = r.ulb_id AND st.deleted_at IS NULL AND NOT st.hidden WHERE r.ulb_id = ${U()} AND r.status = $1
          AND NOT EXISTS (SELECT 1 FROM work_steps s WHERE s.report_id = r.id AND s.by_user = $2 AND s.step <> 'returned')`, [status, u.id]);
     const n = Number(r.n);
     if (n) tasks.push({ kind: 'work', tone: 'wait', title: `${verb}: ${n} work-indicator report${n === 1 ? '' : 's'} on work stretches`, detail: REPORT_STATUS[status].label, due: null, n, link: { type: 'work', status } });

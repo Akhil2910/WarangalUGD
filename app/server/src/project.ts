@@ -10,7 +10,7 @@ import {
 } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
-import { iso, type Q } from './works.ts';
+import { inArea, iso, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { scheduleTasks } from './schedule.ts';
 import { dailyTasks } from './daily.ts';
@@ -280,8 +280,20 @@ export function registerProject(app: FastifyInstance, db: Db) {
     }
     // work-stretch compliance waiting for verification (AEE / DEE / PMU / Commissioner)
     if (has(u, 'compliance.verify')) {
-      const [{ n, since }] = await q<{ n: string; since: unknown }>(`SELECT count(*) AS n, min(recorded_at) AS since FROM compliance_records WHERE verification = 'waiting' AND recorded_by <> $1 AND stretch_code IN (SELECT code FROM stretches WHERE ulb_id = ${U()})`, [u.id]);
-      if (Number(n)) tasks.push({ kind: 'stretch', tone: 'wait', title: `Verify ${n} work-stretch compliance record${Number(n) === 1 ? '' : 's'}`, detail: 'Compliance items → Work stretches', due: null, n: Number(n), since: iso(since), link: { type: 'stretch_compliance' } });
+      // counted by the same rules as the list of records: my area, not my own, not on a hidden stretch
+      const own = has(u, 'compliance.verify_own');
+      const rows = (await q<{ recorded_by: string; at: unknown; ward: number; admin_zone: string }>(
+        `SELECT r.recorded_by, r.recorded_at AS at, s.ward, s.admin_zone FROM compliance_records r JOIN stretches s ON s.code = r.stretch_code AND NOT s.hidden JOIN compliance_items i ON i.id = r.item_id
+         WHERE r.verification = 'waiting' AND s.ulb_id = ${U()} ORDER BY r.recorded_at`)).filter((r) => inArea(u, r) && (own || r.recorded_by !== u.id));
+      const n = rows.length;
+      if (n) tasks.push({ kind: 'stretch', tone: 'wait', title: `Verify ${n} work-stretch compliance record${n === 1 ? '' : 's'}`, detail: 'Compliance items → Work stretches', due: null, n, since: iso(rows[0].at), link: { type: 'stretch_compliance' } });
+    }
+    // road restorations waiting for approval (DEE / PMU / Commissioner)
+    if (has(u, 'restoration.approve')) {
+      const rows = (await q<{ at: unknown; ward: number; admin_zone: string }>(
+        `SELECT updated_at AS at, ward, admin_zone FROM stretches WHERE ulb_id = ${U()} AND approval = 'pending' AND deleted_at IS NULL AND NOT hidden ORDER BY updated_at`)).filter((s) => inArea(u, s));
+      const n = rows.length;
+      if (n) tasks.push({ kind: 'restoration', tone: 'wait', title: `Approve ${n} road restoration${n === 1 ? '' : 's'}`, detail: 'The road is restored and waiting for a decision', due: null, n, since: iso(rows[0].at), link: { type: 'restoration' } });
     }
     const iss = await q<{ code: string; title: string; due_date: unknown; stretch_code: string | null }>(
       `SELECT code, COALESCE(NULLIF(remark, ''), kind) AS title, due_date, stretch_code FROM issues WHERE assignee = $1 AND ulb_id = ${U()} AND status NOT IN ('resolved') ORDER BY due_date NULLS LAST LIMIT 20`, [u.id]).catch(() => []);

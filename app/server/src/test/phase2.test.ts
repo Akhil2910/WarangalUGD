@@ -213,6 +213,21 @@ await check('restoration: road type needed, photo required; final step waits for
   assert.equal(r3.json().card.stretch.stage, 'road_laid');
   assert.equal(itemState(r3.json().card, 'cube_test'), 'due'); // CC roads only
 });
+await check('My tasks: the restoration and the waiting compliance records are counted as the lists show them', async () => {
+  type T = { kind: string; n?: number; since?: string | null };
+  const line = async (who: typeof dee, kind: string) => ((await who.get('/api/my-tasks')).json().tasks as T[]).find((t) => t.kind === kind);
+  const list = (await dee.get('/api/works?approval=pending&limit=500')).json().rows as { can_approve: boolean }[];
+  assert.ok(list.length && list.every((r) => r.can_approve));
+  assert.equal((await line(dee, 'restoration'))?.n, list.length);
+  assert.ok((await line(dee, 'restoration'))?.since);
+  assert.equal(await line(aee, 'restoration'), undefined); // the AEE does not approve restorations
+  assert.ok(((await aee.get('/api/works?approval=pending')).json().rows as { can_approve: boolean }[]).every((r) => !r.can_approve));
+  for (const who of [aee, dee, com]) {
+    const recs = ((await who.get('/api/compliance/records?verification=waiting&limit=500')).json().rows as { can_verify: boolean }[]).filter((r) => r.can_verify);
+    assert.equal((await line(who, 'stretch'))?.n ?? 0, recs.length);
+  }
+});
+
 await check('approval: AEE cannot approve; DEE rejection needs a reason; DEE approves', async () => {
   assert.equal((await aee.post(`/api/stretches/${CODE}/approval`, { decision: 'approve' })).statusCode, 403);
   assert.equal((await dee.post(`/api/stretches/${CODE}/approval`, { decision: 'reject' })).statusCode, 400);
