@@ -7,12 +7,13 @@
  * - WorkSummary: the dashboard panel, by reform and indicator.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { indiaDate, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult, type TimedItem } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { allowed, allowedAny } from '../perm.ts';
-import { fmtTime } from './util.tsx';
+import { fmtDate, fmtTime } from './util.tsx';
+import { TimedStrip } from './Timed.tsx';
 import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
 
 const n0 = (n: number) => n.toLocaleString('en-IN');
@@ -21,8 +22,8 @@ interface Rep { id: number; indicator_id: number; result: ReformResult; note: st
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
 interface Due extends Ind { status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
-interface Move { id: number; from_no: number | null; to_no: number; note: string; at: string; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null }
-interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; moves: Move[]; can: { set_stage: boolean; report: boolean; explain: boolean } }
+interface Move { id: number; on: string; from_no: number | null; to_no: number; note: string; at: string; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null }
+interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; timed: TimedItem[]; moves: Move[]; can: { set_stage: boolean; report: boolean; explain: boolean } }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
@@ -92,6 +93,8 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
   const [to, setTo] = useState(w.stage_no);
   const [note, setNote] = useState('');
   const [why, setWhy] = useState('');
+  const today = indiaDate();
+  const [on, setOn] = useState(today);
   const [msg, setMsg] = useState('');
   const regular = w.stages.filter((s) => !s.throughout && s.active);
   const cur = w.stages.find((s) => s.no === w.stage_no);
@@ -101,7 +104,7 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
   const open = w.moves.filter((m) => m.skipped.length && !m.explanation);
   const save = async () => {
     setMsg('');
-    try { await api(`/api/stretches/${w.code}/work-stage`, { to, note, explanation: w.can.explain && skips.length ? why : '' }); setEdit(false); setNote(''); setWhy(''); onDone(); } catch (e) { setMsg((e as Error).message); }
+    try { await api(`/api/stretches/${w.code}/work-stage`, { to, note, on, explanation: w.can.explain && skips.length ? why : '' }); setEdit(false); setNote(''); setWhy(''); onDone(); } catch (e) { setMsg((e as Error).message); }
   };
   return (
     <div className="wk-stage">
@@ -114,6 +117,7 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
         </div>
         {w.can.set_stage && !edit && <button className="btn" onClick={() => setEdit(true)}>Change stage</button>}
       </div>
+      <TimedStrip items={w.timed} today={today} />
       {open.map((m) => <SkipFlag key={m.id} code={w.code} m={m} canExplain={w.can.explain} onDone={onDone} />)}
       {hint && <p className="small wk-hint"><Icon name="info" size={14} /> The work recorded on this stretch points to <b>{hint.no} · {hint.label}</b>.</p>}
       {edit && (
@@ -121,16 +125,17 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
           <div className="wk-stage-pick">
             {regular.map((s) => <button key={s.no} className={`chip ${to === s.no ? 'on' : ''}`} onClick={() => setTo(s.no)}><i className="wk-sw" style={{ background: s.color }} />{s.no} · {s.label}</button>)}
           </div>
+          <label className="field">Reached on<input type="date" value={on} max={today} min={w.moves[0]?.on} onChange={(e) => setOn(e.target.value)} /></label>
           <label className="field">Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. road cut today" /></label>
           {skips.length > 0 && <p className="wk-skip"><Icon name="info" size={14} /> This skips stage{skips.length === 1 ? '' : 's'} {skips.join(', ')}. You can save it; it is flagged for the Site Engineer (AEE or DEE) to explain.</p>}
           {skips.length > 0 && w.can.explain && <label className="field">Why {skips.length === 1 ? 'it was' : 'they were'} skipped (can be given later)<input value={why} onChange={(e) => setWhy(e.target.value)} /></label>}
           {msg && <p className="error">{msg}</p>}
-          <div className="row-btns"><button className="btn" onClick={() => { setEdit(false); setTo(w.stage_no); }}>Cancel</button><button className="btn primary" disabled={to === w.stage_no} onClick={save}>Set stage</button></div>
+          <div className="row-btns"><button className="btn" onClick={() => { setEdit(false); setTo(w.stage_no); }}>Cancel</button><button className="btn primary" disabled={to === w.stage_no || !on} onClick={save}>Set stage</button></div>
         </div>
       )}
       {w.moves.length > 0 && (
         <details className="wk-moves"><summary className="small">Stage changes ({w.moves.length})</summary>
-          <ul>{w.moves.map((m, i) => <li key={i} className="small">{fmtTime(m.at)} · {m.by_name ?? '—'}: {m.from_no ?? '—'} → {m.to_no}{m.note ? ` · “${m.note}”` : ''}{m.skipped.length > 0 && <div className="muted">Skipped {m.skipped.join(', ')}: {m.explanation ? `“${m.explanation}” · ${m.explained_by_name ?? '—'}` : 'not explained yet'}</div>}</li>)}</ul>
+          <ul>{w.moves.map((m, i) => <li key={i} className="small">{fmtTime(m.at)} · {m.by_name ?? '—'}: {m.from_no ?? '—'} → {m.to_no}{m.on !== indiaDate(new Date(m.at)) ? ` · reached on ${fmtDate(m.on)}` : ''}{m.note ? ` · “${m.note}”` : ''}{m.skipped.length > 0 && <div className="muted">Skipped {m.skipped.join(', ')}: {m.explanation ? `“${m.explanation}” · ${m.explained_by_name ?? '—'}` : 'not explained yet'}</div>}</li>)}</ul>
         </details>
       )}
     </div>

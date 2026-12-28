@@ -1853,3 +1853,13 @@ table.grid tr.sel { background: #eff6ff; }
 .ms-ref-code, .ms-table td .ms-link, .ms-code { white-space: nowrap; }
 .ms-head > * { min-width: 0; max-width: 100%; }
 @media (max-width: 760px) { .ms-seg { flex-wrap: wrap; } .ms-seg button { padding: 7px 10px; } .d11-parts th:nth-child(4), .d11-parts td:nth-child(4) { display: none; } }
+
+/* ---------- Timed activities ---------- */
+.sc-kpi.tm-on { border-color: #3730a3; box-shadow: 0 0 0 1px #3730a3; }
+.tm-strip { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.88rem; }
+.tm-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-roles .chip.on { background: #0e1e45; color: #fff; border-color: #0e1e45; }
+.tm-acts tr.off td { opacity: 0.55; }
+.tm-acts td { min-width: 90px; }
+.tm-day { white-space: nowrap; }
+.ms-btn.sm.primary { white-space: nowrap; }

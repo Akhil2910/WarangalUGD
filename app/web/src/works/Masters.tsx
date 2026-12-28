@@ -4,6 +4,7 @@
  * - Indicator library: pick a reform, then manage its project and work indicators as cards (critical, how
  *   often / stages); switch rows off instead of deleting them.
  * - Stages: the stage list a work stretch goes through in order.
+ * - Activities: what is timed, and which roles do it (Timed.tsx).
  * - Service standards and the Draft 11 indicators (Draft11.tsx).
  */
 import { useEffect, useState } from 'react';
@@ -12,15 +13,16 @@ import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { DraftList, StandardsList } from './Draft11.tsx';
+import { ActivitiesList } from './Timed.tsx';
 
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean; weight: number | null; critical: boolean }
 interface Data { reforms: { code: string; title: string; summary: string }[]; stages: Stage[]; indicators: Ind[]; can_edit: boolean; editors?: string[] }
-type Tab = 'reforms' | 'library' | 'stages' | 'standards' | 'draft11';
+type Tab = 'reforms' | 'library' | 'stages' | 'activities' | 'standards' | 'draft11';
 
-export function MastersPage({ onChanged }: { onChanged: () => void }) {
+export function MastersPage({ onChanged, start }: { onChanged: () => void; start?: string }) {
   const [d, setD] = useState<Data | null>(null);
-  const [tab, setTab] = useState<Tab>('library');
+  const [tab, setTab] = useState<Tab>(start === 'activities' ? 'activities' : 'library');
   const [pick, setPick] = useState('R01');
   const [tick, setTick] = useState(0);
   const [editStage, setEditStage] = useState<Stage | 'new' | null>(null);
@@ -34,9 +36,9 @@ export function MastersPage({ onChanged }: { onChanged: () => void }) {
   return (
     <div className="page"><div className="ms">
       <div className="ms-head">
-        <div><span className="ms-kicker">Masters</span><h2>Reforms, indicators, stages and standards</h2></div>
+        <div><span className="ms-kicker">Masters</span><h2>Reforms, indicators, activities and standards</h2></div>
         <div className="ms-seg" role="tablist">
-          {([['library', 'Indicator library'], ['reforms', 'Reform master'], ['stages', 'Stages'], ['standards', 'Service standards'], ['draft11', 'Draft 11 indicators']] as [Tab, string][]).map(([k, l]) => (
+          {([['library', 'Indicator library'], ['reforms', 'Reform master'], ['stages', 'Stages'], ['activities', 'Activities'], ['standards', 'Service standards'], ['draft11', 'Draft 11 indicators']] as [Tab, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
@@ -91,6 +93,7 @@ export function MastersPage({ onChanged }: { onChanged: () => void }) {
         </>
       )}
 
+      {tab === 'activities' && <ActivitiesList onChanged={onChanged} />}
       {tab === 'standards' && <StandardsList />}
       {tab === 'draft11' && <DraftList />}
 

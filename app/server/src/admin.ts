@@ -312,6 +312,9 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
       await t(`INSERT INTO service_standards (ulb_id, code, area, standard, basis, used_by, sort) SELECT $1, code, area, standard, basis, used_by, sort FROM service_standards WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO service_standard_values (ulb_id, code, value, status, note)
                SELECT DISTINCT ON (code) $1::int, code, value, CASE status WHEN 'confirm' THEN 'confirm' ELSE 'proposed' END, 'Starting list' FROM service_standard_values WHERE ulb_id = 1 ORDER BY code, id DESC`, [ulb]);
+      // the timed activities, without roles: the new ULB gives them to its own
+      const acols = 'code, name, kind, start_stage, end_stage, days, trunk_days, every, due_day, due_month, limit_text, standard, starts_text, draft_who, draft_check, waits, late1_days, late2_days, remind_days, active, sort';
+      await t(`INSERT INTO activity_master (ulb_id, ${acols}) SELECT $1, ${acols} FROM activity_master WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO users (email, name, designation, role, role_key, areas, password_hash, must_change_password, active, ulb_id)
                VALUES ($1,$2,'System Admin','system_admin','system_admin','{"all":true}',$3,true,true,$4)`, [b.admin.email, b.admin.name, hash, ulb]);
       return ulb;

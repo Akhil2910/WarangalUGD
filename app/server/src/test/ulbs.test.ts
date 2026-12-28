@@ -117,6 +117,9 @@ await check('each ULB has its own compliance lists (KMC keys carry its code)', a
   assert.equal((await kAdmin.post('/api/masters/standards/SS-16/value', { value: 'KMC value' })).statusCode, 200);
   const ss = async (who: typeof kAdmin) => (await who.get('/api/masters/standards')).json().standards as { code: string; latest: { value: string } }[];
   assert.equal((await ss(kAdmin)).length, 35);
+  const ka = (await kAdmin.get('/api/masters/activities')).json().activities as { done_roles: string[] }[];
+  assert.equal(ka.length, 30);
+  assert.ok(ka.every((x) => !x.done_roles.length));
   assert.equal((await ss(kAdmin)).find((x) => x.code === 'SS-16')!.latest.value, 'KMC value');
   assert.notEqual((await ss(gAdmin)).find((x) => x.code === 'SS-16')!.latest.value, 'KMC value');
 });

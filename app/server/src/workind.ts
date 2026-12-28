@@ -12,7 +12,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
+import { indiaDate, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
@@ -20,6 +20,7 @@ import { has, roleEntry } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { openAction } from './actions.ts';
 import { evidenceChecks } from './evidence.ts';
+import { closeStageClocks, timedItems } from './timed.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -132,13 +133,13 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const dueIds = new Set(due.map((d) => d.id));
   // indicators of other stages that already have reports on this stretch
   const earlier = inds.filter((i) => !dueIds.has(i.id) && latest.has(i.id)).map((i) => ({ ...row(i), can_report: false }));
-  const moves = await q<{ id: string; from_no: number | null; to_no: number; note: string; at: unknown; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null; explained_at: unknown }>(
-    `SELECT m.id, m.from_no, m.to_no, m.note, m.at, us.name AS by_name, m.skipped, m.explanation, ex.name AS explained_by_name, m.explained_at
+  const moves = await q<{ id: string; on: string; from_no: number | null; to_no: number; note: string; at: unknown; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null; explained_at: unknown }>(
+    `SELECT m.id, m.from_no, m.to_no, m.note, m.at, to_char(coalesce(m.on_date, (m.at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS on, us.name AS by_name, m.skipped, m.explanation, ex.name AS explained_by_name, m.explained_at
      FROM stage_moves m LEFT JOIN users us ON us.id = m.by_user LEFT JOIN users ex ON ex.id = m.explained_by
      WHERE m.ulb_id = ${U()} AND m.stretch_code = $1 ORDER BY m.id DESC`, [code]);
   return {
     code, stage_no: stageNo, stages, suggested_stage: SUGGEST[st.stage] ?? null,
-    due, earlier, moves: moves.map((m) => ({ ...m, id: Number(m.id), at: iso(m.at), explained_at: iso(m.explained_at) })),
+    due, earlier, timed: (await timedItems(q, u, code)).filter((i) => i.state !== 'closed'), moves: moves.map((m) => ({ ...m, id: Number(m.id), at: iso(m.at), explained_at: iso(m.explained_at) })),
     can: { set_stage: has(u, 'stage.set') && area, report: canReport, explain: mayExplain(u, st) },
   };
 }
@@ -208,7 +209,8 @@ const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.stri
 const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]) });
 const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
 const manyBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), note: z.string().trim().max(2000).default('') });
-const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default(''), explanation: z.string().trim().max(1000).default('') });
+const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default(''), explanation: z.string().trim().max(1000).default(''),
+  /** the day the stage was reached on site, when it is recorded later (today if left out) */ on: z.string().regex(/^\d{4}-\d\d-\d\d$/, 'Give a date.').refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), 'Give a real date.').optional() });
 const explainBody = z.object({ explanation: z.string().trim().min(5, 'Say why the stage was skipped.').max(1000) });
 const stageBody = z.object({
   no: z.number().int().min(0).max(99), label: z.string().trim().min(2).max(80), what: z.string().trim().max(2000).default(''),
@@ -311,13 +313,19 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
       if (from === b.to) return null;
       // stages are taken in order; a skip is saved, and flagged for the Site Engineer to explain
       const stages = await stagesOf(t);
-      const past = await t<{ from_no: number | null; to_no: number; skipped: number[] }>(`SELECT from_no, to_no, skipped FROM stage_moves WHERE ulb_id = ${U()} AND stretch_code = $1`, [code]);
+      const past = await t<{ from_no: number | null; to_no: number; skipped: number[]; on: string }>(
+        `SELECT from_no, to_no, skipped, to_char(coalesce(on_date, (at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS on FROM stage_moves WHERE ulb_id = ${U()} AND stretch_code = $1 ORDER BY id`, [code]);
+      const on = b.on ?? indiaDate();
+      if (on > indiaDate()) throw new HttpError(400, 'The day of the change cannot be in the future.');
+      const last = past[past.length - 1]?.on;
+      if (last && on < last) throw new HttpError(400, `The stretch reached its present stage on ${last}; this change cannot be before that.`);
       const skipped = skippedStages(from ?? firstStage(stages), b.to, stages, past.flatMap((m) => [...(m.from_no === null ? [] : [m.from_no]), m.to_no, ...m.skipped]));
       const why = skipped.length && mayExplain(u, st) ? b.explanation : '';
       await t(`UPDATE stretches SET work_stage = $2 WHERE code = $1 AND ulb_id = ${U()}`, [code, b.to]);
-      await t(`INSERT INTO stage_moves (ulb_id, stretch_code, from_no, to_no, note, by_user, skipped, explanation, explained_by, explained_at) VALUES (${U()},$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
-        [code, from, b.to, b.note, u.id, JSON.stringify(skipped), why, why ? u.id : null, why ? new Date().toISOString() : null]);
-      return { code, from, to: b.to, note: b.note, skipped, explanation: why };
+      await t(`INSERT INTO stage_moves (ulb_id, stretch_code, from_no, to_no, note, by_user, skipped, explanation, explained_by, explained_at, on_date) VALUES (${U()},$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10)`,
+        [code, from, b.to, b.note, u.id, JSON.stringify(skipped), why, why ? u.id : null, why ? new Date().toISOString() : null, on]);
+      await closeStageClocks(t, u, st as unknown as { code: string; max_dia_mm: number | null; max_depth_m: number | null }, from ?? firstStage(stages), b.to);
+      return { code, from, on, to: b.to, note: b.note, skipped, explanation: why };
     });
     if (moved) await audit(db, u.id, 'work_stage_set', moved);
     return { ok: true, unchanged: !moved, skipped: moved?.skipped ?? [] };
