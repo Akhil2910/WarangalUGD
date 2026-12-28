@@ -222,12 +222,12 @@ async function reportWorkbook(rep: Awaited<ReturnType<typeof dailyReport>>, titl
 
 /** Entries waiting for this person to verify, and entries returned to them (for My tasks). */
 export async function dailyTasks(q: Q, u: SessionUser) {
-  const out: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const out: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   if (has(u, 'daily.verify')) {
     const rows = await q<{ stretch_code: string; ward: number; admin_zone: string; submitted_by: string }>(
       `SELECT l.stretch_code, s.ward, s.admin_zone, l.submitted_by FROM daily_logs l JOIN stretches s ON s.code = l.stretch_code WHERE l.ulb_id = ${U()} AND l.status = 'submitted'`);
     const mine = rows.filter((r) => inArea(u, r) && (r.submitted_by !== u.id || has(u, 'compliance.verify_own')));
-    if (mine.length) out.push({ kind: 'daily', tone: 'wait', title: `Verify ${mine.length} daily log entr${mine.length === 1 ? 'y' : 'ies'}`, detail: 'Daily log → To verify', due: null, link: { type: 'daily' } });
+    if (mine.length) out.push({ kind: 'daily', tone: 'wait', title: `Verify ${mine.length} daily log entr${mine.length === 1 ? 'y' : 'ies'}`, detail: 'Daily log → To verify', due: null, n: mine.length, link: { type: 'daily' } });
   }
   if (has(u, 'daily.submit')) {
     const back = await q<{ n: string }>(`SELECT count(*) AS n FROM daily_logs WHERE ulb_id = ${U()} AND status = 'returned' AND submitted_by = $1`, [u.id]);

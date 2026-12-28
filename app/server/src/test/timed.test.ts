@@ -116,6 +116,7 @@ await check('reminders and passing up: the AEE is told at once, the PMU after 7 
   let p = await tasks(pmu);
   assert.equal(p.length, 1);
   assert.match(p[0].title, /Late: Back-fill the trench \(1\)/); // 9 days late; the trunk one only 2
+  assert.equal((p[0] as { n?: number }).n, 1); // the menu and the PMU home count records, not lines
   assert.equal((await tasks(comm)).length, 0);
   assert.equal((await tasks(insp)).length, 0);
   ok(await set('T-01', { days: 1 })); // 15 days late now

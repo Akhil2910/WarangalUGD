@@ -122,7 +122,7 @@ export async function closeStageClocks(t: Q, u: SessionUser, st: { code: string;
 
 /** My-tasks lines: what my role has to do (late or due soon) or check, and late items passed up to my role. */
 export async function timedTasks(q: Q, u: SessionUser) {
-  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const acts = (await activities(q)).filter((a) => [a.done_roles, a.check_roles, a.late1_roles, a.late2_roles].some((r) => r.includes(u.role_key)));
   if (!acts.length) return tasks;
   const items = (await timedItems(q, u)).filter((i) => i.state !== 'closed');
@@ -134,14 +134,15 @@ export async function timedTasks(q: Q, u: SessionUser) {
     for (const i of todo.slice(0, 5))
       tasks.push({ kind: 'timed', tone: i.late_days || i.state === 'returned' ? 'bad' : 'due', title: `${i.name}${i.stretch_code ? `: ${i.stretch_code}` : `, ${i.period_label}`}`,
         detail: `${i.state === 'returned' ? 'Returned · ' : ''}${i.late_days ? `${i.late_days} day${s(i.late_days)} late · ` : ''}due ${i.due_on}`, due: i.due_on, link: link(i) });
-    if (todo.length > 5) tasks.push({ kind: 'timed', tone: todo.slice(5).some((i) => i.late_days) ? 'bad' : 'due', title: `${a.name}: ${todo.length - 5} more`, detail: 'Timed activities', due: null, link: { type: 'timed' } });
-    const check = mine.filter((i) => i.can_check).length;
-    if (check) tasks.push({ kind: 'timed', tone: 'wait', title: `Check: ${a.name} (${check})`, detail: 'Marked done; waiting for your check', due: null, link: { type: 'timed', view: 'check' } });
+    if (todo.length > 5) tasks.push({ kind: 'timed', tone: todo.slice(5).some((i) => i.late_days) ? 'bad' : 'due', title: `${a.name}: ${todo.length - 5} more`, detail: 'Timed activities', due: null, n: todo.length - 5, link: { type: 'timed' } });
+    const checks = mine.filter((i) => i.can_check);
+    const check = checks.length;
+    if (check) tasks.push({ kind: 'timed', tone: 'wait', title: `Check: ${a.name} (${check})`, detail: 'Marked done; waiting for your check', due: null, n: check, since: checks.map((i) => i.history.at(-1)?.at ?? '').filter(Boolean).sort()[0] ?? null, link: { type: 'timed', view: 'check' } });
     // passed up: not my own work, late for as long as my role's limit says
     const limit = a.late2_roles.includes(u.role_key) ? (a.late1_roles.includes(u.role_key) ? Math.min(a.late1_days, a.late2_days) : a.late2_days) : a.late1_roles.includes(u.role_key) ? a.late1_days : null;
     if (limit === null) continue;
     const up = mine.filter((i) => i.assigned && (i.state === 'open' || i.state === 'returned') && !i.mine && i.late_days > 0 && i.late_days >= limit && (!i.stretch_code || inArea(u, { admin_zone: i.admin_zone, ward: i.ward ?? -1 })));
-    if (up.length) tasks.push({ kind: 'timed', tone: 'bad', title: `Late: ${a.name} (${up.length})`, detail: `Passed up to you: ${limit} day${s(limit)} or more late, the longest ${Math.max(...up.map((i) => i.late_days))} days`, due: null, link: { type: 'timed', view: 'late' } });
+    if (up.length) tasks.push({ kind: 'timed', tone: 'bad', title: `Late: ${a.name} (${up.length})`, detail: `Passed up to you: ${limit} day${s(limit)} or more late, the longest ${Math.max(...up.map((i) => i.late_days))} days`, due: null, n: up.length, link: { type: 'timed', view: 'late' } });
   }
   return tasks;
 }

@@ -1,6 +1,6 @@
 /**
  * Timed activities:
- * - TimedPage (Today → Timed activities): what is late, due soon, waiting for a check or done, with who does it.
+ * - TimedPage (Your work → Timed activities): what is late, due soon, waiting for a check or done, with who does it.
  * - TimedStrip: the clocks running on one work stretch (on its Work indicators tab).
  * - ActivitiesList (Masters → Activities): each activity, its time limit and the roles that do it, check it and are told.
  */
@@ -24,7 +24,7 @@ function When({ i, today }: { i: TimedItem; today: string }) {
   return <span className={`pchip ${i.late_days ? 'bad' : 'ok'}`}>{i.late_days ? `Done ${days(i.late_days)} late` : 'Done in time'}</span>;
 }
 
-// ======================= Today → Timed activities =======================
+// ======================= Your work → Timed activities =======================
 type View = 'mine' | 'late' | 'soon' | 'running' | 'check' | 'done';
 interface Data { today: string; roles: RoleOpt[]; totals: Record<'late' | 'soon' | 'running' | 'check' | 'in_time' | 'done_late' | 'unassigned', number>; items: TimedItem[] }
 const running = (i: TimedItem) => i.state === 'open' || i.state === 'returned';
@@ -52,7 +52,7 @@ export function TimedPage({ view: start, refresh, onStretch, onChanged, onMaster
   const sel = d.items.find((i) => i.key === open);
   return (
     <div className="page"><div className="sc">
-      <div className="sc-head"><div><span className="ms-kicker">Today</span><h2>Timed activities</h2><p className="muted small">What has to be done by when. The clock on a work stretch starts and stops with its work stage; the others follow the calendar.</p></div>
+      <div className="sc-head"><div><span className="ms-kicker">Your work</span><h2>Timed activities</h2><p className="muted small">What has to be done by when. The clock on a work stretch starts and stops with its work stage; the others follow the calendar.</p></div>
         <button className="ms-btn" onClick={onMasters}><Icon name="admin" size={15} /> Activities and roles</button></div>
       {t.unassigned > 0 && <div className="ms-note"><Icon name="info" size={16} /><span><b>{t.unassigned} activit{t.unassigned === 1 ? 'y has' : 'ies have'} no role yet.</b> They are shown here, but nobody is reminded until a role is chosen in Masters → Activities.</span></div>}
       <div className="sc-kpis counts">

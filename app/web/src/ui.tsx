@@ -38,6 +38,12 @@ export function FontButtons() {
 
 /** Simple line icons (24 x 24, drawn with the current text colour). */
 const ICONS: Record<string, string> = {
+  home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-6h4v6',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
+  fix: 'M5 19l7.5-7.5M12.5 11.5a4 4 0 0 1 5-5.3L15 8.7l1.3 1.3 2.5-2.5a4 4 0 0 1-5.3 5',
+  bars: 'M3 20h18M6 20v-7M12 20V5M18 20v-10',
+  fold: 'M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2',
   dashboard: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
   project: 'M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M7 13h6M10 16h7',
   daily: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M8 11h8M8 15h5',

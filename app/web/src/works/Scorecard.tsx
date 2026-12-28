@@ -29,7 +29,7 @@ export function ScorecardPage({ onActions, onReform }: { onActions: (f: { reform
   return (
     <div className="page"><div className="sc">
       <div className="sc-head">
-        <div><span className="ms-kicker">Reforms</span><h2>Reform scorecard</h2><p className="muted small">The number of results of each kind, {pending ? 'including reports still in approval' : 'once approved by the Commissioner'}. A project indicator counts once; a work indicator counts once for each work stretch.</p></div>
+        <div><span className="ms-kicker">Reports</span><h2>Reform scorecard</h2><p className="muted small">The number of results of each kind, {pending ? 'including reports still in approval' : 'once approved by the Commissioner'}. A project indicator counts once; a work indicator counts once for each work stretch.</p></div>
         <div className="sc-dl"><a className="ms-btn" href="/api/reports/reform-scorecard.csv" download>⭳ Scorecard (CSV)</a><a className="ms-btn" href="/api/reports/indicator-compliance.csv" download>⭳ Indicator-wise (CSV)</a></div>
         <label className="ms-check sc-toggle"><input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} /> Include reports still in approval</label>
       </div>

@@ -21,7 +21,9 @@ import { FontButtons, Icon } from './ui.tsx';
 import { allowed, allowedAny } from './perm.ts';
 import { AdminPage } from './works/AdminPage.tsx';
 import { MapNav, type AreaType } from './MapNav.tsx';
-import { MyTasksButton, MyTasksModal, TodayPage, useMyTasks, type Task } from './works/MyTasks.tsx';
+import { countOf, MyTasksButton, MyTasksModal, TodayPage, useMyTasks, type Task } from './works/MyTasks.tsx';
+import { SideNav, useKept, useWide } from './works/SideNav.tsx';
+import { PmuHome } from './works/PmuHome.tsx';
 import { QuickJump } from './works/QuickJump.tsx';
 import { MaterialRecon, MaterialsPage } from './works/Materials.tsx';
 import { ReformsPage } from './works/Reforms.tsx';
@@ -51,17 +53,21 @@ const bboxOf = (coords: unknown): BBox => {
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 };
 type Tab = 'timed' | 'reforms' | 'scorecard' | 'actions' | 'verified' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
-type Hub = 'map' | 'today' | 'works' | 'checks' | 'reforms' | 'reports' | 'utilities' | 'admin';
-/** The hubs of the side rail (Admin below them), each with its pages shown as sub-tabs. */
-const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string][] }[] = [
-  { key: 'map', label: 'Map', icon: 'map', leaves: [['map', 'Map']] },
-  { key: 'today', label: 'Today', icon: 'bell', leaves: [['today', 'Today'], ['timed', 'Timed activities']] },
-  { key: 'works', label: 'Works', icon: 'works', leaves: [['works', 'Work stretches'], ['daily', 'Daily log'], ['materials', 'Materials'], ['project', 'Project timeline']] },
-  { key: 'checks', label: 'Checks', icon: 'compliance', leaves: [['compliance', 'Compliance'], ['issues', 'Issues'], ['grievances', 'Grievances']] },
-  { key: 'reforms', label: 'Reforms', icon: 'reforms', leaves: [['reforms', 'Reforms'], ['scorecard', 'Scorecard'], ['actions', 'Corrective actions'], ['verified', 'Verified'], ['wreports', 'Work-indicator reports'], ['masters', 'Masters']] },
-  { key: 'reports', label: 'Reports', icon: 'dashboard', leaves: [['dashboard', 'Dashboard'], ['dreports', 'Daily reports'], ['mrecon', 'Material reconciliation'], ['pprogress', 'Project progress']] },
-  { key: 'utilities', label: 'Utilities', icon: 'utilities', leaves: [['utilities', 'Utilities']] },
-  { key: 'admin', label: 'Admin', icon: 'admin', leaves: [['admin', 'Admin']] },
+const kept = (k: string) => { try { return !!sessionStorage.getItem(k); } catch { return false; } };
+type Hub = 'work' | 'map' | 'site' | 'compliance' | 'reports' | 'setup';
+/** The menu groups, each with its pages. The narrow bar and phones show the groups, with the pages as sub-tabs; the wide menu names them all. */
+const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string, string][] }[] = [
+  { key: 'work', label: 'Home', icon: 'home', leaves: [['today', 'Home', 'home'], ['timed', 'Timed activities', 'clock']] },
+  { key: 'map', label: 'Map', icon: 'map', leaves: [['map', 'Map', 'map']] },
+  { key: 'site', label: 'Site', icon: 'works', leaves: [['works', 'Work stretches', 'works'], ['daily', 'Daily log', 'daily'], ['materials', 'Materials', 'box'], ['project', 'Project timeline', 'project'], ['utilities', 'Utilities', 'utilities']] },
+  { key: 'compliance', label: 'Compliance', icon: 'compliance', leaves: [['reforms', 'Reforms', 'reforms'], ['wreports', 'Work-indicator reports', 'legend'], ['compliance', 'Compliance items', 'compliance'], ['actions', 'Corrective actions', 'fix'], ['issues', 'Issues', 'issues'], ['grievances', 'Grievances', 'grievances']] },
+  { key: 'reports', label: 'Reports', icon: 'bars', leaves: [['dashboard', 'Dashboard', 'dashboard'], ['scorecard', 'Scorecard', 'bars'], ['verified', 'Verified results', 'check'], ['dreports', 'Daily reports', 'daily'], ['mrecon', 'Material reconciliation', 'box'], ['pprogress', 'Project progress', 'project']] },
+  { key: 'setup', label: 'Set-up', icon: 'admin', leaves: [['masters', 'Masters', 'layers'], ['admin', 'Admin', 'admin']] },
+];
+/** The groups of the wide menu. */
+const MENU: { key: string; label: string; hubs: Hub[]; closes?: boolean }[] = [
+  { key: 'work', label: 'Your work', hubs: ['work'] }, { key: 'site', label: 'Site', hubs: ['map', 'site'] }, { key: 'compliance', label: 'Compliance', hubs: ['compliance'] },
+  { key: 'reports', label: 'Reports', hubs: ['reports'], closes: true }, { key: 'setup', label: 'Set-up', hubs: ['setup'], closes: true },
 ];
 const hubOf = (t: Tab): Hub => HUBS.find((h) => h.leaves.some(([l]) => l === t))!.key;
 /** Which page a My-tasks item belongs to (for the counts on the rail and the sub-tabs). */
@@ -76,6 +82,10 @@ const COORDS = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
 export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   useEffect(() => { if (user.ulb?.app_title) document.title = user.ulb.app_title; }, [user.ulb?.app_title]);
   const box = useRef<HTMLDivElement>(null);
+  /** The map still has to be fitted to the city (opened hidden, with no place in the address). */
+  const fitFirst = useRef(user.role === 'pmu_officer' && (!location.hash.includes('map=') || kept('wgl.map.unseen')));
+  // the hidden map writes its place into the address; remember that nobody chose it, for when the page is refreshed
+  useEffect(() => { if (fitFirst.current) try { sessionStorage.setItem('wgl.map.unseen', '1'); } catch { /* private window */ } }, []);
   const mapRef = useRef<MlMap | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState('');
@@ -83,7 +93,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const [layersOpen, setLayersOpen] = useState(false);
   const [q, setQ] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [tab, setTab] = useState<Tab>('map');
+  const [tab, setTab] = useState<Tab>(() => (user.role === 'pmu_officer' && !new URLSearchParams(location.search).get('open') ? 'today' : 'map'));
   const [mapObj, setMapObj] = useState<MlMap | null>(null);
   const [compLevel, setCompLevel] = useState<'project' | 'stretches'>('project');
   const [compFocus, setCompFocus] = useState<{ key: string; period?: string } | null>(null);
@@ -145,11 +155,16 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const goActions = (f: ActionFilter) => { setActionFocus({ ...f }); setTab('actions'); };
   const [pickReform, setPickReform] = useState<{ code: string } | null>(null);
   const [more, setMore] = useState(false);
+  const wide = useWide();
+  const [folded, setFolded] = useKept('wgl.menu.folded', false);
+  const named = wide && !folded;
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setJump(true); } };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, []);
+  // narrow screens: keep the open page's name in sight in the row of pages
+  useEffect(() => { document.querySelector('.subtabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [tab, named]);
   const openHub = (h: (typeof hubs)[number]) => { const last = lastLeaf[h.key]; setTab(last && h.leaves.some(([l]) => l === last) ? last : h.leaves[0][0]); setMore(false); };
   const changed = useCallback(() => setRefreshKey((k) => k + 1), []);
   const clickRef = useRef<(e: MapMouseEvent) => void>(() => {});
@@ -282,8 +297,16 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   }, [meta, refreshKey, theme]);
 
   useEffect(() => {
-    if (tab === 'map') setTimeout(() => mapRef.current?.resize(), 0);
-  }, [tab]);
+    if (tab !== 'map') return;
+    const t = setTimeout(() => {
+      const map = mapRef.current;
+      if (!map || !meta) return;
+      map.resize();
+      // the app opened on another page: the map was made without a size, so show the whole city now
+      if (fitFirst.current) { fitFirst.current = false; try { sessionStorage.removeItem('wgl.map.unseen'); } catch { /* private window */ } map.fitBounds(meta.bounds as BBox, { animate: false }); }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [tab, meta, named]);
 
   // utility layers: which show, the existing drains (loaded the first time they are switched on), the line being marked
   useEffect(() => {
@@ -610,7 +633,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'timed') { if (t.link.code) openStretchWork(t.link.code); else { setTimedView(t.link.view ?? 'mine'); setTab('timed'); } }
     else if (t.link.type === 'action') goActions(t.link.id ? { id: Number(t.link.id), status: '' } : { status: t.link.status });
   };
-  const leafCount = (l: Tab) => tasks.filter((t) => TASK_PAGE[t.link.type] === l).length;
+  const leafCount = (l: Tab) => countOf(tasks.filter((t) => TASK_PAGE[t.link.type] === l));
 
   const pickResult = (r: SearchResult) => {
     setResults([]);
@@ -657,15 +680,19 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
       {error && <div className="banner" onClick={() => setError('')}>{error} <u>close</u></div>}
       {tasksOpen && <MyTasksModal tasks={tasks} onClose={() => setTasksOpen(false)} onGo={(t: Task) => { setTasksOpen(false); goTask(t); }} />}
       {jump && (
-        <QuickJump pages={hubs.flatMap((h) => h.leaves.map(([l, label]) => ({ key: l, label, hub: h.label, icon: h.icon })))}
+        <QuickJump pages={hubs.flatMap((h) => h.leaves.map(([l, label, icon]) => ({ key: l, label, hub: h.label, icon })))}
           onPage={(k) => setTab(k as Tab)} onIssue={(c) => setOpenIssue(c)} onGrievance={() => setTab('grievances')} onClose={() => setJump(false)}
           onFound={(r) => { if (r.kind === 'Work stretch') setOpenCode(r.label); else { setTab('map'); pickResult(r as SearchResult); } }} />
       )}
       <div className="frame">
+        {named ? (
+          <SideNav<Tab> tab={tab} onOpen={setTab} onFold={() => setFolded(true)}
+            groups={MENU.map((m) => ({ key: m.key, label: m.label, closes: m.closes, leaves: hubs.filter((h) => m.hubs.includes(h.key)).flatMap((h) => h.leaves).map(([l, label, icon]) => ({ key: l, label, icon, n: l === 'today' ? countOf(tasks) : leafCount(l), bad: tasks.some((t) => t.tone === 'bad' && (l === 'today' || TASK_PAGE[t.link.type] === l)) })) }))} />
+        ) : (
         <nav className="rail" aria-label="Main">
-          {hubs.filter((h) => h.key !== 'admin').map((h, i) => {
-            const n = h.key === 'today' ? tasks.length : h.leaves.reduce((a, [l]) => a + leafCount(l), 0);
-            const bad = tasks.some((t) => t.tone === 'bad' && (h.key === 'today' || h.leaves.some(([l]) => TASK_PAGE[t.link.type] === l)));
+          {hubs.map((h, i) => {
+            const n = h.key === 'work' ? countOf(tasks) : h.leaves.reduce((a, [l]) => a + leafCount(l), 0);
+            const bad = tasks.some((t) => t.tone === 'bad' && (h.key === 'work' || h.leaves.some(([l]) => TASK_PAGE[t.link.type] === l)));
             return (
               <button key={h.key} className={`${hubOf(tab) === h.key ? 'on' : ''} ${i >= 4 ? 'rail-extra' : ''}`} onClick={() => openHub(h)} title={h.label} aria-current={hubOf(tab) === h.key ? 'page' : undefined}>
                 <Icon name={h.icon} /><span>{h.label}</span>{n > 0 && <b className={`badge ${bad ? '' : 'wait'}`}>{n > 99 ? '99+' : n}</b>}
@@ -673,9 +700,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
             );
           })}
           <span className="grow" />
-          {hubs.filter((h) => h.key === 'admin').map((h) => (
-            <button key={h.key} className={`rail-extra ${hubOf(tab) === h.key ? 'on' : ''}`} onClick={() => openHub(h)} title={h.label}><Icon name={h.icon} /><span>{h.label}</span></button>
-          ))}
+          {wide && <button onClick={() => setFolded(false)} title="Show the menu with names"><Icon name="fold" /><span>Menu</span></button>}
           <button className={`rail-more ${more ? 'on' : ''}`} onClick={() => setMore(!more)}><Icon name="dots" /><span>More</span></button>
           {more && (
             <div className="rail-sheet">
@@ -683,9 +708,10 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
             </div>
           )}
         </nav>
+        )}
         <div className="main-col">
           {(() => {
-            const cur = hubs.find((h) => h.key === hubOf(tab));
+            const cur = named ? null : hubs.find((h) => h.key === hubOf(tab));
             return cur && cur.leaves.length > 1 ? (
               <nav className="subtabs" aria-label={cur.label}>
                 {cur.leaves.map(([l, label]) => <button key={l} className={tab === l ? 'on' : ''} onClick={() => setTab(l)}>{label}{leafCount(l) > 0 && <b className="count">{leafCount(l)}</b>}</button>)}
@@ -839,7 +865,8 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
         {tab === 'timed' && <TimedPage key={timedView} refresh={openCode ?? ''} view={timedView} onStretch={openStretchWork} onChanged={changed} onMasters={() => { setMastersStart('activities'); setTab('masters'); }} />}
         {tab === 'materials' && <MaterialsPage key={matView} initialView={matView || undefined} meId={user.id} />}
         {tab === 'mrecon' && <MaterialRecon />}
-        {tab === 'today' && <TodayPage tasks={tasks} name={user.name} onGo={goTask} />}
+        {tab === 'today' && user.role === 'pmu_officer' && <PmuHome tasks={tasks} name={user.name} refresh={refreshKey} onGo={goTask} onPage={(p) => { if (p === 'timed') setTimedView('late'); if (p === 'actions') goActions({ status: 'active' }); else setTab(p); }} />}
+        {tab === 'today' && user.role !== 'pmu_officer' && <TodayPage tasks={tasks} name={user.name} onGo={goTask} />}
         {tab === 'compliance' && meta && (
           <CompliancePage zones={meta.admin_zones} onOpen={setOpenCode} isCommissioner={allowed('compliance.list')} refreshKey={refreshKey} onChanged={changed}
             role={user.role} level={compLevel} setLevel={setCompLevel} focus={compFocus} />

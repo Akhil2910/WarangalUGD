@@ -76,7 +76,7 @@ export async function openActionsByReform(q: Q) {
 
 /** My-tasks lines: my open actions (overdue first), actions waiting for a closing check, and overdue ones for those who manage them. */
 export async function actionTasks(q: Q, u: SessionUser) {
-  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const today = indiaDate();
   const mine = await q<Row>(`${SELECT} WHERE a.ulb_id = ${U()} AND a.status = 'open' AND (a.owner_id = $1 OR ($2 AND a.owner_id IS NULL)) ORDER BY a.due_date LIMIT 50`, [u.id, has(u, 'reform.report')]);
   for (const r of mine) {
@@ -85,7 +85,7 @@ export async function actionTasks(q: Q, u: SessionUser) {
   }
   if (has(u, 'action.manage') || has(u, 'reform.check')) {
     const [d] = await q<{ n: string }>(`SELECT count(*) AS n FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'done' AND coalesce(done_by::text, '') <> $1`, [u.id]);
-    if (Number(d.n)) tasks.push({ kind: 'action', tone: 'wait', title: `Check and close: ${d.n} corrective action${Number(d.n) === 1 ? '' : 's'} marked done`, detail: 'Corrective actions', due: null, link: { type: 'action', status: 'done' } });
+    if (Number(d.n)) tasks.push({ kind: 'action', tone: 'wait', title: `Check and close: ${d.n} corrective action${Number(d.n) === 1 ? '' : 's'} marked done`, detail: 'Corrective actions', due: null, n: Number(d.n), link: { type: 'action', status: 'done' } });
   }
   if (has(u, 'action.manage')) {
     const [o] = await q<{ n: string }>(`SELECT count(*) AS n FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'open' AND due_date < $1::date`, [today]);

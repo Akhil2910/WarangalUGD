@@ -265,12 +265,12 @@ export function registerProject(app: FastifyInstance, db: Db) {
   // ---------------- My tasks ----------------
   app.get('/api/my-tasks', async (req) => {
     const u = req.user!;
-    const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+    const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
     const st = await projectState(q, u);
     for (const it of st.items) {
       for (const p of it.periods) {
         const what = `${it.name}${p.label ? `, ${p.label}` : ''}`;
-        if (p.can_verify) tasks.push({ kind: 'project', tone: 'wait', title: `Verify: ${what}`, detail: `Submitted by ${p.record?.submitted_by_name ?? 'someone'}`, due: null, link: { type: 'project', key: it.key, period: p.key } });
+        if (p.can_verify) tasks.push({ kind: 'project', tone: 'wait', title: `Verify: ${what}`, detail: `Submitted by ${p.record?.submitted_by_name ?? 'someone'}`, due: null, since: p.record?.submitted_at ?? null, link: { type: 'project', key: it.key, period: p.key } });
         else if (p.can_submit && it.frequency !== 'event') {
           const tone = p.status === 'due' ? 'due' : 'bad';
           const soon = p.status !== 'due' || !p.due || p.due <= addDays(st.today, 15);
@@ -280,8 +280,8 @@ export function registerProject(app: FastifyInstance, db: Db) {
     }
     // work-stretch compliance waiting for verification (AEE / DEE / PMU / Commissioner)
     if (has(u, 'compliance.verify')) {
-      const [{ n }] = await q<{ n: string }>(`SELECT count(*) AS n FROM compliance_records WHERE verification = 'waiting' AND recorded_by <> $1 AND stretch_code IN (SELECT code FROM stretches WHERE ulb_id = ${U()})`, [u.id]);
-      if (Number(n)) tasks.push({ kind: 'stretch', tone: 'wait', title: `Verify ${n} work-stretch compliance record${Number(n) === 1 ? '' : 's'}`, detail: 'Compliance → Work stretches', due: null, link: { type: 'stretch_compliance' } });
+      const [{ n, since }] = await q<{ n: string; since: unknown }>(`SELECT count(*) AS n, min(recorded_at) AS since FROM compliance_records WHERE verification = 'waiting' AND recorded_by <> $1 AND stretch_code IN (SELECT code FROM stretches WHERE ulb_id = ${U()})`, [u.id]);
+      if (Number(n)) tasks.push({ kind: 'stretch', tone: 'wait', title: `Verify ${n} work-stretch compliance record${Number(n) === 1 ? '' : 's'}`, detail: 'Compliance items → Work stretches', due: null, n: Number(n), since: iso(since), link: { type: 'stretch_compliance' } });
     }
     const iss = await q<{ code: string; title: string; due_date: unknown; stretch_code: string | null }>(
       `SELECT code, COALESCE(NULLIF(remark, ''), kind) AS title, due_date, stretch_code FROM issues WHERE assignee = $1 AND ulb_id = ${U()} AND status NOT IN ('resolved') ORDER BY due_date NULLS LAST LIMIT 20`, [u.id]).catch(() => []);

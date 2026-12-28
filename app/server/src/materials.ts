@@ -246,7 +246,7 @@ async function reconWorkbook(reps: Awaited<ReturnType<typeof reconciliation>>[],
 
 // ---------------- tasks ----------------
 export async function materialTasks(q: Q, u: SessionUser) {
-  const out: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const out: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const canV = has(u, 'materials.verify'), canR = has(u, 'materials.receive');
   if (!canV && !canR && !has(u, 'materials.settings')) return out;
   const list = await stores(q);
@@ -258,24 +258,24 @@ export async function materialTasks(q: Q, u: SessionUser) {
   if (canV) {
     const w = (await q<{ package_id: number | null; submitted_by: string }>(`SELECT package_id, submitted_by FROM material_receipts WHERE ulb_id = ${U()} AND status = 'submitted'`))
       .filter((r) => inMine(r.package_id) && (r.submitted_by !== u.id || has(u, 'compliance.verify_own')));
-    if (w.length) out.push({ kind: 'materials', tone: 'wait', title: `Verify ${w.length} material receipt${w.length === 1 ? '' : 's'}`, detail: 'Works → Materials', due: null, link: { type: 'materials' } });
+    if (w.length) out.push({ kind: 'materials', tone: 'wait', title: `Verify ${w.length} material receipt${w.length === 1 ? '' : 's'}`, detail: 'Site → Materials', due: null, n: w.length, link: { type: 'materials' } });
     const mw = (await q<{ pkg: number | null; submitted_by: string }>(`SELECT pkg, submitted_by FROM material_moves WHERE ulb_id = ${U()} AND status = 'submitted' AND kind <> 'adjust'`))
       .filter((r) => inMine(r.pkg) && (r.submitted_by !== u.id || has(u, 'compliance.verify_own')));
-    if (mw.length) out.push({ kind: 'materials', tone: 'wait', title: `Approve ${mw.length} material transfer${mw.length === 1 ? '' : 's'} or write-off${mw.length === 1 ? '' : 's'}`, detail: 'Works → Materials → Transfers and write-offs', due: null, link: { type: 'materials', view: 'moves' } });
+    if (mw.length) out.push({ kind: 'materials', tone: 'wait', title: `Approve ${mw.length} material transfer${mw.length === 1 ? '' : 's'} or write-off${mw.length === 1 ? '' : 's'}`, detail: 'Site → Materials → Transfers and write-offs', due: null, n: mw.length, link: { type: 'materials', view: 'moves' } });
     if (await materialStart(q)) {
       let flagged = 0; const due: string[] = [];
       for (const s of mine) { const r = await reconciliation(q, s.id, indiaDate()); flagged += r.flagged; if (r.count_due) due.push(s.code); }
-      if (flagged) out.push({ kind: 'materials', tone: 'bad', title: `${flagged} material${flagged === 1 ? '' : 's'} flagged in the reconciliation`, detail: 'Reports → Material reconciliation', due: null, link: { type: 'mrecon' } });
-      if (due.length) out.push({ kind: 'materials', tone: 'due', title: `Stock check due: ${due.join(', ')}`, detail: `Count the store at least every ${STOCK_CHECK_DAYS} days · Works → Materials`, due: null, link: { type: 'materials', view: 'count' } });
+      if (flagged) out.push({ kind: 'materials', tone: 'bad', title: `${flagged} material${flagged === 1 ? '' : 's'} flagged in the reconciliation`, detail: 'Reports → Material reconciliation', due: null, n: flagged, link: { type: 'mrecon' } });
+      if (due.length) out.push({ kind: 'materials', tone: 'due', title: `Stock check due: ${due.join(', ')}`, detail: `Count the store at least every ${STOCK_CHECK_DAYS} days · Site → Materials`, due: null, link: { type: 'materials', view: 'count' } });
     }
   }
   if (has(u, 'materials.settings')) {
     const [{ n: na }] = await q<{ n: string }>(`SELECT count(*) AS n FROM material_moves WHERE ulb_id = ${U()} AND status = 'submitted' AND kind = 'adjust' AND submitted_by <> $1`, [u.id]);
-    if (+na) out.push({ kind: 'materials', tone: 'wait', title: `Approve ${na} stock adjustment${+na === 1 ? '' : 's'} to a stock check`, detail: 'Works → Materials → Transfers and write-offs', due: null, link: { type: 'materials', view: 'moves' } });
+    if (+na) out.push({ kind: 'materials', tone: 'wait', title: `Approve ${na} stock adjustment${+na === 1 ? '' : 's'} to a stock check`, detail: 'Site → Materials → Transfers and write-offs', due: null, n: +na, link: { type: 'materials', view: 'moves' } });
   }
   if (canR) {
     const [{ n }] = await q<{ n: string }>(`SELECT count(*) AS n FROM material_receipts WHERE ulb_id = ${U()} AND status = 'returned' AND submitted_by = $1`, [u.id]);
-    if (+n) out.push({ kind: 'materials', tone: 'bad', title: `${n} material receipt${+n === 1 ? '' : 's'} returned for correction`, detail: 'Works → Materials', due: null, link: { type: 'materials' } });
+    if (+n) out.push({ kind: 'materials', tone: 'bad', title: `${n} material receipt${+n === 1 ? '' : 's'} returned for correction`, detail: 'Site → Materials', due: null, n: +n, link: { type: 'materials' } });
   }
   return out;
 }

@@ -22,7 +22,7 @@ export function VerifiedPage({ onOpenStretch }: { onOpenStretch: (code: string) 
   return (
     <div className="page"><div className="sc">
       <div className="sc-head">
-        <div><span className="ms-kicker">Reforms</span><h2>Verified compliances</h2><p className="muted small">Reports that have passed all four steps — PIU, PMU super check, Commissioner approval and PDMC review — and so count as verified compliance.</p></div>
+        <div><span className="ms-kicker">Reports</span><h2>Verified compliances</h2><p className="muted small">Reports that have passed all four steps — PIU, PMU super check, Commissioner approval and PDMC review — and so count as verified compliance.</p></div>
         <a className="ms-btn" href="/api/reports/verified-compliances.csv" download>⭳ Download (Excel CSV)</a>
       </div>
       {!d ? <p className="muted">Loading…</p> : (

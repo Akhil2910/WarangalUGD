@@ -178,7 +178,7 @@ export async function workSummary(q: Q) {
 
 /** My-tasks entries: one line per step waiting for this person, and one for returned reports (counts, not every stretch). */
 export async function workTasks(q: Q, u: SessionUser) {
-  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const steps: [ReportStatus, string][] = [['submitted', 'Super-check'], ['checked', 'Approve'], ['approved', 'Review']];
   for (const [status, verb] of steps) {
     const next = NEXT[status]!;
@@ -187,7 +187,7 @@ export async function workTasks(q: Q, u: SessionUser) {
       `SELECT count(*) AS n FROM work_reports r WHERE r.ulb_id = ${U()} AND r.status = $1
          AND NOT EXISTS (SELECT 1 FROM work_steps s WHERE s.report_id = r.id AND s.by_user = $2 AND s.step <> 'returned')`, [status, u.id]);
     const n = Number(r.n);
-    if (n) tasks.push({ kind: 'work', tone: 'wait', title: `${verb}: ${n} work-indicator report${n === 1 ? '' : 's'} on work stretches`, detail: REPORT_STATUS[status].label, due: null, link: { type: 'work', status } });
+    if (n) tasks.push({ kind: 'work', tone: 'wait', title: `${verb}: ${n} work-indicator report${n === 1 ? '' : 's'} on work stretches`, detail: REPORT_STATUS[status].label, due: null, n, link: { type: 'work', status } });
   }
   if (u.role === 'aee' || u.role === 'dee') {
     const mine = (await openSkips(q)).filter((s) => mayExplain(u, s));

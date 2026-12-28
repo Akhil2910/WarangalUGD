@@ -89,7 +89,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
 
 /** My-tasks entries: reports waiting for this person's step, and returned reports for the PIU. */
 export async function reformTasks(q: Q, u: SessionUser) {
-  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }[] = [];
+  const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   if (!['reform.report', 'reform.check', 'reform.approve', 'reform.review'].some((a) => has(u, a as never))) return tasks;
   const st = await reformState(q, u);
   for (const rf of st.reforms) for (const ind of rf.indicators) for (const p of ind.periods) {

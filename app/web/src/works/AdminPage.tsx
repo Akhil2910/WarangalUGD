@@ -287,7 +287,7 @@ function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
         <label className="field">Name in Telugu<input value={f.name_local} onChange={(e) => setF({ ...f, name_local: e.target.value })} lang="te" /></label>
         <label className="field">Work stretches are checked against
           <select value={f.stretch_checks} onChange={(e) => setF({ ...f, stretch_checks: e.target.value as 'work_indicators' | 'checklist' })}>
-            <option value="work_indicators">Reform work indicators, by work stage (Reforms → Masters)</option>
+            <option value="work_indicators">Reform work indicators, by work stage (Set-up → Masters)</option>
             <option value="checklist">The older 22-item compliance checklist</option>
           </select>
         </label>

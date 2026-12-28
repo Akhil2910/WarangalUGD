@@ -5,7 +5,10 @@ import { Modal } from './Modal.tsx';
 import { fmtDate } from './util.tsx';
 import { Icon } from '../ui.tsx';
 
-export interface Task { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string> }
+export interface Task { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; /** how many records the line stands for (one if left out) */ n?: number; /** when the oldest of them began to wait */ since?: string | null }
+
+/** How many records wait in these lines. */
+export const countOf = (ts: Task[]) => ts.reduce((a, t) => a + (t.n ?? 1), 0);
 
 export function useMyTasks(refreshKey: number) {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -22,22 +25,35 @@ export function MyTasksButton({ tasks, onOpen }: { tasks: Task[]; onOpen: () => 
   const urgent = tasks.filter((t) => t.tone === 'bad').length;
   return (
     <button className={`btn tasks-btn ${urgent ? 'urgent' : ''}`} onClick={onOpen} title="What you need to do">
-      <Icon name="bell" /><span className="tasks-label">My tasks</span>{tasks.length > 0 && <span className="tasks-count">{tasks.length}</span>}
+      <Icon name="bell" /><span className="tasks-label">My tasks</span>{tasks.length > 0 && <span className="tasks-count">{countOf(tasks)}</span>}
     </button>
   );
 }
 
-/** The Today hub: everything waiting for this person, grouped, each opening the exact place to act. */
+export const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+const waited = (since?: string | null) => { const d = since ? Math.floor((Date.now() - Date.parse(since)) / 86400000) : 0; return d > 0 ? ` · oldest ${d} day${d === 1 ? '' : 's'}` : ''; };
+
+/** Lines that each open the exact place to act. */
+export function TaskRows({ list, tone, onGo }: { list: Task[]; tone: Task['tone']; onGo: (t: Task) => void }) {
+  return <>{list.map((t, i) => (
+    <button key={i} className="task-row" onClick={() => onGo(t)}>
+      <span className={`dotk ${tone}`} />
+      <span className="grow"><b>{t.title}</b><span className="muted small">{t.detail}{t.due && !t.detail.includes('due') ? ` · due ${fmtDate(t.due)}` : ''}{waited(t.since)}</span></span>
+      <span className="muted">›</span>
+    </button>
+  ))}</>;
+}
+
+/** The home page: everything waiting for this person, grouped, each opening the exact place to act. */
 export function TodayPage({ tasks, name, onGo }: { tasks: Task[]; name: string; onGo: (t: Task) => void }) {
   const groups: [Task['tone'], string, string][] = [['bad', 'Overdue, rejected or expiring', 'Act on these first'], ['wait', 'Waiting for you to verify', 'Others are waiting on you'], ['due', 'Coming up', 'Due soon']];
-  const hour = new Date().getHours();
   return (
     <div className="page dash today-page">
       <div className="dash-hero">
         <div className="dash-hero-text">
-          <span className="dash-kicker">Today</span>
-          <h2>{hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, {name.replace(/^trial\s+/i, '')}</h2>
-          <span className="dash-asof">{tasks.length ? `${tasks.length} thing${tasks.length === 1 ? '' : 's'} need${tasks.length === 1 ? 's' : ''} your attention.` : 'Nothing is waiting for you. Everything is up to date.'}</span>
+          <span className="dash-kicker">Home</span>
+          <h2>{greeting()}, {name.replace(/^trial\s+/i, '')}</h2>
+          <span className="dash-asof">{tasks.length ? `${countOf(tasks)} thing${countOf(tasks) === 1 ? '' : 's'} need${countOf(tasks) === 1 ? 's' : ''} your attention.` : 'Nothing is waiting for you. Everything is up to date.'}</span>
         </div>
       </div>
       {!tasks.length && <section className="dsec"><div className="all-good">All clear. New tasks appear here as soon as they arrive.</div></section>}
@@ -47,14 +63,8 @@ export function TodayPage({ tasks, name, onGo }: { tasks: Task[]; name: string; 
           if (!list.length) return null;
           return (
             <section key={tone} className="dsec task-group">
-              <div className={`task-head ${tone}`}>{label} · {list.length}<span className="muted small"> — {sub}</span></div>
-              {list.map((t, i) => (
-                <button key={i} className="task-row" onClick={() => onGo(t)}>
-                  <span className={`dotk ${tone === 'bad' ? 'bad' : tone === 'wait' ? 'wait' : 'due'}`} />
-                  <span className="grow"><b>{t.title}</b><span className="muted small">{t.detail}{t.due && !t.detail.includes('due') ? ` · due ${fmtDate(t.due)}` : ''}</span></span>
-                  <span className="muted">›</span>
-                </button>
-              ))}
+              <div className={`task-head ${tone}`}>{label} · {countOf(list)}<span className="muted small"> — {sub}</span></div>
+              <TaskRows list={list} tone={tone} onGo={onGo} />
             </section>
           );
         })}
@@ -74,13 +84,7 @@ export function MyTasksModal({ tasks, onClose, onGo }: { tasks: Task[]; onClose:
         return (
           <section key={tone} className="task-group">
             <div className={`task-head ${tone}`}>{label} · {list.length}</div>
-            {list.map((t, i) => (
-              <button key={i} className="task-row" onClick={() => onGo(t)}>
-                <span className={`dotk ${tone === 'bad' ? 'bad' : tone === 'wait' ? 'wait' : 'due'}`} />
-                <span className="grow"><b>{t.title}</b><span className="muted small">{t.detail}{t.due && !t.detail.includes('due') ? ` · due ${fmtDate(t.due)}` : ''}</span></span>
-                <span className="muted">›</span>
-              </button>
-            ))}
+            <TaskRows list={list} tone={tone} onGo={onGo} />
           </section>
         );
       })}
