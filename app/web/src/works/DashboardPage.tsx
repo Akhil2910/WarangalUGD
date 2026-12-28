@@ -48,7 +48,7 @@ function download(name: string, head: string[], rows: (string | number | null)[]
   a.click();
 }
 
-export function DashboardPage({ zones, onOpenStretch, onOpenWork }: { zones: { id: string }[]; onOpenStretch: (c: string) => void; onOpenWork: (f: WorkFilter) => void }) {
+export function DashboardPage({ zones, onOpenStretch, onOpenStretchWork, onOpenWork }: { zones: { id: string }[]; onOpenStretch: (c: string) => void; onOpenStretchWork: (c: string) => void; onOpenWork: (f: WorkFilter) => void }) {
   const [view, setView] = useState<View>('overall');
   const [level, setLevel] = useState<'zone' | 'ward' | 'sewer'>('zone');
   const [f, setF] = useState({ zone: '', ward: '', sewer: '' });
@@ -90,7 +90,7 @@ export function DashboardPage({ zones, onOpenStretch, onOpenWork }: { zones: { i
           {view === 'issues' && <IssuesView d={d} />}
           {view === 'grievances' && <GrievancesView d={d} />}
           {view === 'activity' && <Activity d={d} />}
-          {view === 'reforms' && <WorkSummary onOpen={onOpenWork} />}
+          {view === 'reforms' && <WorkSummary onOpen={onOpenWork} onStretch={onOpenStretchWork} />}
         </>
       )}
     </div>

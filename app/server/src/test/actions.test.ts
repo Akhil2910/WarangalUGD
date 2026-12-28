@@ -1,9 +1,7 @@
 /**
- * Reform scorecard and corrective actions (migration 022): reform weights; indicator weight and critical flag;
- * an approved Not complied / Partially complied report opens an action with severity and due date; the owner (or
- * the PIU) marks it done with evidence; another person closes or reopens it; My tasks; the scorecard's scores,
- * applicable weights, RAG (critical breach = red) and the portfolio index.
- * Run:  npm run test:actions -w server
+ * Corrective actions and the reform scorecard: an approved Not / Partially complied report opens an action; managing it;
+ * the owner (or the PIU) marks it done with evidence; another person closes or reopens it; My tasks; the scorecard as
+ * plain counts (complied, partially, not complied, not applicable, not reported), with no score and no weights.
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -44,7 +42,8 @@ const insp = await signIn('inspector@gwmc.local');
 const doc = async () => ({ id: (await piu.post('/api/files', { kind: 'document', name: 'proof.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.4\n%t\n').toString('base64') })).json().id as string, name: 'proof.pdf', kind: 'document' as const });
 type Act = { id: number; ref: string; status: string; severity: string; due_date: string; overdue: boolean; owner_id: string | null; reform: string; indicator: string; result: string; can: Record<string, boolean> };
 const acts = async (who = pmu, qs = '') => (await who.get(`/api/actions${qs}`)).json() as { actions: Act[]; totals: Record<string, number> };
-type Sc = { index: number | null; rag: string; critical: number; weight_total: number; reforms: { code: string; weight: number; applicable_weight: number; score: number | null; rag: string; critical: number; evidence: number | null; actions: { open: number } }[] };
+type T = { complied: number; partial: number; not_complied: number; na: number; not_reported: number; with_evidence: number };
+type Sc = { tally: T; evidence: number | null; actions: { open: number }; reforms: { code: string; tally: T; evidence: number | null; indicators: { code: string; tally: T }[]; actions: { open: number } }[] };
 const sc = async (qs = '') => (await piu.get(`/api/reforms/scorecard${qs}`)).json() as Sc;
 
 /** Report a project indicator and take it to the Commissioner's approval. */
@@ -58,21 +57,14 @@ async function approveProject(code: string, period: string, result: string, note
 }
 const Q = (i = 0) => reformPeriods('quarterly', indiaDate())[i].key;
 
-await check('reform weights from the UCF list add up to 100%; only PMU / Commissioner change them, and only to a total of 100%', async () => {
-  const m = (await piu.get('/api/masters')).json() as { weights: Record<string, number> };
-  assert.equal(m.weights.R05, 14);
-  assert.equal(m.weights.R12, 5);
-  assert.equal(Object.values(m.weights).reduce((a, x) => a + x, 0), 100);
-  assert.equal((await piu.post('/api/masters/reform-weights', { weights: { R01: 9, R12: 4 } })).statusCode, 403);
-  assert.equal((await pmu.post('/api/masters/reform-weights', { weights: { R01: 20 } })).statusCode, 400);
-  assert.equal((await pmu.post('/api/masters/reform-weights', { weights: { R01: 9, R12: 4 } })).statusCode, 200);
-  assert.equal((await sc()).weight_total, 100);
-});
-
-await check('no result, no score: every reform grey and the index empty before anything is approved', async () => {
+await check('scorecard before anything is approved: all project indicators not reported, no results', async () => {
   const s = await sc();
-  assert.equal(s.index, null);
-  assert.ok(s.reforms.every((r) => r.rag === 'grey'));
+  assert.deepEqual([s.tally.complied, s.tally.partial, s.tally.not_complied, s.tally.na], [0, 0, 0, 0]);
+  assert.equal(s.evidence, null);
+  const r02 = s.reforms.find((r) => r.code === 'R02')!;
+  assert.equal(r02.tally.not_reported, r02.indicators.length);
+  assert.ok(!('index' in s) && !('weight' in r02) && !('rag' in r02));
+  assert.equal((await pmu.post('/api/masters/reform-weights', { weights: { R01: 9, R12: 4 } })).statusCode, 404); // no weights any more
 });
 
 let actId = 0;
@@ -130,42 +122,45 @@ await check('done: only the owner, with a note and evidence; closing needs anoth
   assert.equal((await acts(piu)).actions.find((x) => x.id === low.id)!.can.done, true);
 });
 
-await check('scorecard: scores per reform, applicable weight, partial counts half, evidence coverage, portfolio index', async () => {
+await check('scorecard: counts per reform and in all, evidence coverage, reports in approval only when asked', async () => {
   const s = await sc();
-  const r02 = s.reforms.find((r) => r.code === 'R02')!;
-  assert.equal(r02.score, 1);
-  assert.equal(r02.rag, 'green');
-  assert.equal(r02.evidence, 1);
-  const r05 = s.reforms.find((r) => r.code === 'R05')!;
-  assert.equal(r05.score, 0.5); // R05-S2 partial; R05-S1 has no result yet
-  assert.equal(r05.applicable_weight, 14 * 0.5); // half its indicators have results
-  assert.equal(r05.rag, 'red');
-  assert.equal(r05.actions.open, 1);
-  const r10 = s.reforms.find((r) => r.code === 'R10')!;
-  assert.equal(r10.score, 0);
-  // index: weighted by the reform weights of reforms with data (R02 8, R05 14, R10 8)
-  assert.ok(Math.abs((s.index as number) - (8 * 1 + 14 * 0.5 + 8 * 0) / 30) < 1e-9);
-  // reports still in the chain count only when asked
-  const p = await sc('?pending=1');
-  assert.equal(p.reforms.find((r) => r.code === 'R10')!.score, 0);
+  const of = (x: Sc, c: string) => x.reforms.find((r) => r.code === c)!;
+  assert.equal(of(s, 'R02').tally.complied, 1);
+  assert.equal(of(s, 'R02').evidence, 1);
+  assert.equal(of(s, 'R05').tally.partial, 1); // R05-S2; R05-S1 has no result yet
+  assert.equal(of(s, 'R05').tally.not_reported, 1);
+  assert.equal(of(s, 'R05').actions.open, 1);
+  assert.equal(of(s, 'R10').indicators.find((i) => i.code === 'R10-S1')!.tally.not_complied, 1);
+  for (const k of ['complied', 'partial', 'not_complied', 'na', 'not_reported'] as const)
+    assert.equal(s.tally[k], s.reforms.reduce((a, r) => a + r.tally[k], 0), k);
+  // a report still in the chain counts only when asked
+  const rf = (await piu.get('/api/reforms')).json() as { reforms: { indicators: { code: string; periods: { key: string }[] }[] }[] };
+  const period = rf.reforms.flatMap((x) => x.indicators).find((x) => x.code === 'R05-S1')!.periods[0].key;
+  const r = await piu.post('/api/reforms/indicators/R05-S1/report', { period, result: 'pass', note: '', files: [await doc()] });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(of(await sc(), 'R05').tally.complied, 0);
+  const p = of(await sc('?pending=1'), 'R05');
+  assert.equal(p.tally.complied, 1);
+  assert.equal(p.tally.not_reported, 0);
 });
 
-await check('a critical indicator Not complied turns its reform red even with a high score; work indicators count per stretch', async () => {
+await check('work indicators count once per stretch, and due stretches without a result are not reported; critical + Not complied is a high action', async () => {
   const m = (await pmu.get('/api/masters')).json() as { indicators: { id: number; code: string; kind: string; stage_no: number | null; reform: string; name: string; rule: string; freq: string }[] };
   const row = m.indicators.find((i) => i.kind === 'work' && i.code === 'R04-S2' && i.stage_no === 1)!;
   assert.equal((await pmu.post('/api/masters/indicators', { ...row, critical: true, weight: null })).statusCode, 200);
   const CODE = (await aee.post('/api/site/stretches', { name: 'Scorecard lane', dpr_pipes: full.stretches[0].pipes.map((p: unknown[]) => p[0]) })).json().code as string;
   assert.equal((await insp.post(`/api/stretches/${CODE}/work-stage`, { to: 1 })).statusCode, 200);
+  const s2 = async () => (await sc()).reforms.find((x) => x.code === 'R04')!.indicators.find((x) => x.code === 'R04-S2')!.tally;
+  const before = await s2();
+  assert.ok(before.not_reported >= 1);
   const r = await piu.post(`/api/stretches/${CODE}/work/${row.id}/report`, { result: 'fail', note: 'No barricades at the trench', files: [await doc()] });
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id as number;
   await pmu.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
   await comm.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
-  const s = await sc();
-  const r04 = s.reforms.find((x) => x.code === 'R04')!;
-  assert.equal(r04.critical, 1);
-  assert.equal(r04.rag, 'red');
-  assert.equal(s.rag, 'red');
+  const after = await s2();
+  assert.equal(after.not_complied, before.not_complied + 1);
+  assert.equal(after.not_reported, before.not_reported - 1);
   const a = (await acts()).actions.find((x) => x.indicator === 'R04-S2')!;
   assert.equal(a.severity, 'high'); // critical + Not complied
 });

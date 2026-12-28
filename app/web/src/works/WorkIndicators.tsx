@@ -1,13 +1,13 @@
 /**
  * Work indicators and masters.
- * - WorkTab: on a work stretch, its work stage (set by hand) and the work indicators due at that stage; each report
+ * - WorkTab: on a work stretch, its work stage (in order; skips are flagged and explained) and the work indicators due at that stage; each report
  *   goes PIU → PMU → Commissioner → PDMC.
  * - WorkReportsPage: every stretch report, filtered; approvers pass many on at once.
  * (Masters are in Masters.tsx.)
  * - WorkSummary: the dashboard panel, by reform and indicator.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
@@ -15,12 +15,14 @@ import { allowed, allowedAny } from '../perm.ts';
 import { fmtTime } from './util.tsx';
 import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
 
+const n0 = (n: number) => n.toLocaleString('en-IN');
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
 interface Rep { id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
 interface Due extends Ind { status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
-interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; moves: { from_no: number | null; to_no: number; note: string; at: string; by_name: string | null }[]; can: { set_stage: boolean; report: boolean } }
+interface Move { id: number; from_no: number | null; to_no: number; note: string; at: string; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null }
+interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; moves: Move[]; can: { set_stage: boolean; report: boolean; explain: boolean } }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
@@ -89,25 +91,30 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
   const [edit, setEdit] = useState(false);
   const [to, setTo] = useState(w.stage_no);
   const [note, setNote] = useState('');
+  const [why, setWhy] = useState('');
   const [msg, setMsg] = useState('');
   const regular = w.stages.filter((s) => !s.throughout && s.active);
   const cur = w.stages.find((s) => s.no === w.stage_no);
   const hint = w.suggested_stage !== null && w.suggested_stage !== w.stage_no ? w.stages.find((s) => s.no === w.suggested_stage) : null;
+  // the server decides what counts as skipped; this is the same rule, to say so before saving
+  const skips = skippedStages(w.stage_no, to, w.stages, w.moves.flatMap((m) => [...(m.from_no === null ? [] : [m.from_no]), m.to_no, ...m.skipped]));
+  const open = w.moves.filter((m) => m.skipped.length && !m.explanation);
   const save = async () => {
     setMsg('');
-    try { await api(`/api/stretches/${w.code}/work-stage`, { to, note }); setEdit(false); setNote(''); onDone(); } catch (e) { setMsg((e as Error).message); }
+    try { await api(`/api/stretches/${w.code}/work-stage`, { to, note, explanation: w.can.explain && skips.length ? why : '' }); setEdit(false); setNote(''); setWhy(''); onDone(); } catch (e) { setMsg((e as Error).message); }
   };
   return (
     <div className="wk-stage">
       <div className="wk-stage-top">
         <span className="wk-stage-dot" style={{ background: cur?.color ?? '#94a3b8' }} />
         <div className="grow">
-          <span className="muted small">Work stage (set by hand)</span>
+          <span className="muted small">Work stage (in order)</span>
           <b>{w.stage_no} · {cur?.label ?? 'Not in the stage list'}</b>
           {cur?.what && <div className="muted small">{cur.what}</div>}
         </div>
         {w.can.set_stage && !edit && <button className="btn" onClick={() => setEdit(true)}>Change stage</button>}
       </div>
+      {open.map((m) => <SkipFlag key={m.id} code={w.code} m={m} canExplain={w.can.explain} onDone={onDone} />)}
       {hint && <p className="small wk-hint"><Icon name="info" size={14} /> The work recorded on this stretch points to <b>{hint.no} · {hint.label}</b>.</p>}
       {edit && (
         <div className="pc-form">
@@ -115,15 +122,30 @@ function StageBox({ w, onDone }: { w: Work; onDone: () => void }) {
             {regular.map((s) => <button key={s.no} className={`chip ${to === s.no ? 'on' : ''}`} onClick={() => setTo(s.no)}><i className="wk-sw" style={{ background: s.color }} />{s.no} · {s.label}</button>)}
           </div>
           <label className="field">Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. road cut today" /></label>
+          {skips.length > 0 && <p className="wk-skip"><Icon name="info" size={14} /> This skips stage{skips.length === 1 ? '' : 's'} {skips.join(', ')}. You can save it; it is flagged for the Site Engineer (AEE or DEE) to explain.</p>}
+          {skips.length > 0 && w.can.explain && <label className="field">Why {skips.length === 1 ? 'it was' : 'they were'} skipped (can be given later)<input value={why} onChange={(e) => setWhy(e.target.value)} /></label>}
           {msg && <p className="error">{msg}</p>}
           <div className="row-btns"><button className="btn" onClick={() => { setEdit(false); setTo(w.stage_no); }}>Cancel</button><button className="btn primary" disabled={to === w.stage_no} onClick={save}>Set stage</button></div>
         </div>
       )}
       {w.moves.length > 0 && (
         <details className="wk-moves"><summary className="small">Stage changes ({w.moves.length})</summary>
-          <ul>{w.moves.map((m, i) => <li key={i} className="small">{fmtTime(m.at)} · {m.by_name ?? '—'}: {m.from_no ?? '—'} → {m.to_no}{m.note ? ` · “${m.note}”` : ''}</li>)}</ul>
+          <ul>{w.moves.map((m, i) => <li key={i} className="small">{fmtTime(m.at)} · {m.by_name ?? '—'}: {m.from_no ?? '—'} → {m.to_no}{m.note ? ` · “${m.note}”` : ''}{m.skipped.length > 0 && <div className="muted">Skipped {m.skipped.join(', ')}: {m.explanation ? `“${m.explanation}” · ${m.explained_by_name ?? '—'}` : 'not explained yet'}</div>}</li>)}</ul>
         </details>
       )}
+    </div>
+  );
+}
+
+function SkipFlag({ code, m, canExplain, onDone }: { code: string; m: Move; canExplain: boolean; onDone: () => void }) {
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState('');
+  const send = async () => { setMsg(''); try { await api(`/api/stretches/${code}/stage-moves/${m.id}/explain`, { explanation: text }); onDone(); } catch (e) { setMsg((e as Error).message); } };
+  return (
+    <div className="wk-skip block">
+      <span><Icon name="info" size={14} /> <b>Skipped stage{m.skipped.length === 1 ? '' : 's'} {m.skipped.join(', ')}</b> when moved to {m.to_no} on {fmtTime(m.at)}. {canExplain ? 'Say why.' : 'Waiting for the Site Engineer (AEE or DEE) to explain.'}</span>
+      {canExplain && <div className="wk-skip-f"><input aria-label="Why the stage was skipped" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. pipe already laid under an earlier contract" /><button className="btn" disabled={text.trim().length < 5} onClick={send}>Save explanation</button></div>}
+      {msg && <p className="error">{msg}</p>}
     </div>
   );
 }
@@ -161,7 +183,7 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
         {r?.can_act && r.id === ind.report?.id && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {ind.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{ind.status === 'returned' ? 'Report again' : ind.status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
-        {reporting && <ReportForm postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
+        {reporting && <ReportForm code={ind.code} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
         {!r && !ind.can_report && <p className="muted small">Not reported yet. The PIU Officer of this area reports it.</p>}
       </div>
     </Modal>
@@ -276,9 +298,10 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
 }
 
 // ======================= dashboard panel =======================
-export function WorkSummary({ onOpen }: { onOpen: (f: WorkFilter) => void }) {
-  const [d, setD] = useState<{ stages: Stage[]; indicators: WorkSum[] } | null>(null);
-  useEffect(() => { api<{ stages: Stage[]; indicators: WorkSum[] }>('/api/work-summary').then(setD); }, []);
+interface SumData { stages: Stage[]; indicators: WorkSum[]; skips: { id: number; stretch_code: string; skipped: number[]; road_name: string | null }[] }
+export function WorkSummary({ onOpen, onStretch }: { onOpen: (f: WorkFilter) => void; onStretch: (code: string) => void }) {
+  const [d, setD] = useState<SumData | null>(null);
+  useEffect(() => { api<SumData>('/api/work-summary').then(setD); }, []);
   if (!d) return null;
   const codes = [...new Set(d.indicators.map((i) => i.code))];
   const tot = (k: keyof WorkSum) => d.indicators.reduce((a, i) => a + (i[k] as number), 0);
@@ -290,8 +313,14 @@ export function WorkSummary({ onOpen }: { onOpen: (f: WorkFilter) => void }) {
         <button onClick={() => onOpen({ status: 'checked' })}><b>{tot('checked_n')}</b><span>With the Commissioner</span></button>
         <button onClick={() => onOpen({ status: 'approved' })}><b>{tot('approved')}</b><span>With PDMC</span></button>
         <button onClick={() => onOpen({ status: 'returned' })} className={tot('returned') ? 'bad' : ''}><b>{tot('returned')}</b><span>Returned</span></button>
-        <button onClick={() => onOpen({ status: 'reviewed' })}><b>{(() => { const sc = complianceScore({ complied: tot('complied'), partial: tot('partial'), not_complied: tot('not_complied') }); return sc === null ? '—' : `${Math.round(sc * 100)}%`; })()}</b><span>Compliance score · {tot('complied')} complied, {tot('partial')} partial, {tot('not_complied')} not</span></button>
+        <button onClick={() => onOpen({ status: 'reviewed' })}><b>{n0(tot('complied'))}</b><span>Complied · {n0(tot('partial'))} partial, {n0(tot('not_complied'))} not complied</span></button>
       </div>
+      {d.skips.length > 0 && (
+        <details className="wk-skip block"><summary><b>{d.skips.length} stage change{d.skips.length === 1 ? '' : 's'} skipped a stage</b> and wait{d.skips.length === 1 ? 's' : ''} for the Site Engineer to explain</summary>
+          <ul>{d.skips.slice(0, 50).map((s) => <li key={s.id}><button className="ms-link" onClick={() => onStretch(s.stretch_code)}>{s.stretch_code}</button> <span className="small">{s.road_name || ''} · skipped {s.skipped.join(', ')}</span></li>)}</ul>
+          {d.skips.length > 50 && <p className="small muted">Showing the newest 50.</p>}
+        </details>
+      )}
       <div className="table-wrap"><table className="grid">
         <thead><tr><th>Indicator</th><th>Stages</th><th className="wk-num">Due now</th><th className="wk-num">To report</th><th className="wk-num">In approval</th><th className="wk-num">Complied</th><th className="wk-num">Partial</th><th className="wk-num">Not complied</th></tr></thead>
         <tbody>

@@ -110,6 +110,15 @@ await check('each ULB has its own compliance lists (KMC keys carry its code)', a
   const gp = (await gAee.get('/api/project/items')).json().items as { key: string }[];
   const kp = (await kAee.get('/api/project/items')).json().items as { key: string }[];
   assert.ok(kp.length === gp.length && kp.every((i) => i.key.startsWith('KMC:')));
+  // the Draft 11 lists and the service standards are copied, and a change stays in its own ULB
+  const kd = (await kAdmin.get('/api/masters/draft11')).json().indicators as { parts: { what: string }[] }[];
+  assert.equal(kd.length, 22);
+  assert.equal(kd.reduce((n, i) => n + i.parts.length, 0), 101);
+  assert.equal((await kAdmin.post('/api/masters/standards/SS-16/value', { value: 'KMC value' })).statusCode, 200);
+  const ss = async (who: typeof kAdmin) => (await who.get('/api/masters/standards')).json().standards as { code: string; latest: { value: string } }[];
+  assert.equal((await ss(kAdmin)).length, 35);
+  assert.equal((await ss(kAdmin)).find((x) => x.code === 'SS-16')!.latest.value, 'KMC value');
+  assert.notEqual((await ss(gAdmin)).find((x) => x.code === 'SS-16')!.latest.value, 'KMC value');
 });
 
 const [lon0, lat0] = full.stretches[0].geom.coordinates[0][0] as [number, number];

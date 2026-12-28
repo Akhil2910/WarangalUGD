@@ -1,7 +1,8 @@
 /** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
 import { useEffect, useMemo, useState } from 'react';
-import { complianceScore, INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
+import { PassMarks } from './Draft11.tsx';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
@@ -88,7 +89,6 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
   const wChain = wsum(work, 'submitted') + wsum(work, 'checked_n') + wsum(work, 'approved');
   const tally = (k: 'complied' | 'partial' | 'not_complied') => data.reforms.reduce((a, r) => a + r.counts[k], 0) + wsum(work, k);
   const res = { complied: tally('complied'), partial: tally('partial'), not_complied: tally('not_complied') };
-  const score = complianceScore(res);
   const text = q.trim().toLowerCase();
   const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.code} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
   const detail = pick ? data.reforms.find((r) => r.code === pick) ?? null : null;
@@ -116,7 +116,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
           <div className="rf-kpi"><b>{data.reforms.length}</b><span>Reforms</span></div>
           <div className="rf-kpi"><b>{all.length}</b><span>Project indicators</span></div>
           <div className="rf-kpi"><b>{new Set(work.map((w) => w.code)).size}</b><span>Work indicators · {work.length} stage checks</span></div>
-          <div className="rf-kpi"><b>{score === null ? '—' : `${Math.round(score * 100)}%`}</b><span>Compliance score · {res.complied} complied, {res.partial} partial, {res.not_complied} not (approved)</span></div>
+          <div className="rf-kpi"><b>{n0(res.complied)}</b><span>Complied · {n0(res.partial)} partial, {n0(res.not_complied)} not complied (approved)</span></div>
           <div className="rf-kpi"><b>{n0(r0(data.reforms) + wChain)}</b><span>Awaiting a step in the chain</span></div>
           <button className={`rf-kpi act ${mine ? 'hot' : ''}`} onClick={() => { setPick(null); setStage(stage === 'mine' ? 'all' : 'mine'); }}><b>{mine}</b><span>Need my action ›</span></button>
         </div>
@@ -370,7 +370,7 @@ export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 's
 }
 
 /** The PIU's report: result, optional numbers (project indicators), a note and the evidence. */
-export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onDone }: { ind?: Pick<Ind, 'code'>; period?: string; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
+export function ReportForm({ ind, code = ind?.code, period, postUrl, numbers = true, onCancel, onDone }: { ind?: Pick<Ind, 'code'>; code?: string; period?: string; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
   const { gps } = useGps(true); // photos carry the device location, for the location check
   const [result, setResult] = useState<ReformResult | ''>('');
   const [a, setA] = useState('');
@@ -406,6 +406,7 @@ export function ReportForm({ ind, period, postUrl, numbers = true, onCancel, onD
   };
   return (
     <div className="pc-form">
+      {code && <PassMarks code={code} />}
       <div className="field"><span>Compliance against the rule</span>
         <div className="rf-pick">
           {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip res-${k} ${result === k ? 'on' : ''}`} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}

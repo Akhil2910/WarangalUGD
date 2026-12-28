@@ -6,7 +6,7 @@
  *  - CSV downloads (open in Excel): reform scorecard, indicator-wise compliance, corrective actions, verified compliances.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { ACTION_SEVERITY, ACTION_STATUS, indiaDate, RAG_LABEL, REFORM_RESULT, REFORMS, type ReformResult } from 'shared';
+import { ACTION_SEVERITY, ACTION_STATUS, indiaDate, REFORM_RESULT, REFORMS, type ReformResult } from 'shared';
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
 import { scorecard } from './scorecard.ts';
@@ -88,21 +88,20 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
   app.get('/api/reports/reform-scorecard.csv', async (req, reply) => {
     guard(req.user!);
     const s = await scorecard(q);
-    const rows = s.reforms.map((r) => [r.code, r.title, r.weight, Math.round(r.applicable_weight * 10) / 10, pct(r.score), RAG_LABEL[r.rag], pct(r.evidence), r.critical,
-      r.tally.complied, r.tally.partial, r.tally.not_complied, r.tally.na, r.actions.open, r.actions.overdue]);
-    rows.push(['', 'Portfolio compliance index', s.weight_total, '', pct(s.index), RAG_LABEL[s.rag], pct(s.evidence), s.critical, '', '', '', '', s.actions.open, s.actions.overdue]);
+    const line = (t: (typeof s)['tally'], ev: number | null, a: { open: number; overdue: number }) => [t.complied, t.partial, t.not_complied, t.na, t.not_reported, pct(ev), a.open, a.overdue];
+    const rows = s.reforms.map((r) => [r.code, r.title, ...line(r.tally, r.evidence, r.actions)]);
+    rows.push(['', 'All reforms', ...line(s.tally, s.evidence, s.actions)]);
     await audit(db, req.user!.id, 'report_downloaded', { report: 'reform-scorecard' });
-    return send(reply, 'Reform_scorecard', csv(['Reform code', 'Reform', 'Weight %', 'Applicable weight', 'Score %', 'RAG', 'Evidence coverage %', 'Critical breaches',
-      'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Open actions', 'Overdue actions'], rows));
+    return send(reply, 'Reform_scorecard', csv(['Reform code', 'Reform', 'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Not reported', 'Results with evidence %', 'Open actions', 'Overdue actions'], rows));
   });
   app.get('/api/reports/indicator-compliance.csv', async (req, reply) => {
     guard(req.user!);
     const s = await scorecard(q);
-    const rows = s.reforms.flatMap((r) => r.indicators.map((i) => [r.code, r.title, i.code, i.name, i.kind === 'project' ? 'Project' : 'Work stretches', i.critical ? 'Yes' : 'No',
-      Math.round(i.eff_weight * 10) / 10, pct(i.score), i.tally.complied, i.tally.partial, i.tally.not_complied, i.tally.na, i.tally.with_evidence]));
+    const rows = s.reforms.flatMap((r) => r.indicators.map((i) => [r.code, r.title, i.code, i.name, i.kind === 'project' ? 'Project' : 'Work stretches',
+      i.tally.complied, i.tally.partial, i.tally.not_complied, i.tally.na, i.tally.not_reported, i.tally.with_evidence]));
     await audit(db, req.user!.id, 'report_downloaded', { report: 'indicator-compliance' });
-    return send(reply, 'Indicator_compliance', csv(['Reform code', 'Reform', 'Indicator code', 'Indicator', 'Reported for', 'Critical', 'Weight in reform %', 'Score %',
-      'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Results with evidence'], rows));
+    return send(reply, 'Indicator_compliance', csv(['Reform code', 'Reform', 'Indicator code', 'Indicator', 'Reported for',
+      'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Not reported', 'Results with evidence'], rows));
   });
   app.get('/api/reports/corrective-actions.csv', async (req, reply) => {
     guard(req.user!);

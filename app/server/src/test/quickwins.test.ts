@@ -120,7 +120,7 @@ await check('verified compliances: only reports the PDMC has reviewed, with who 
 });
 
 await check('CSV downloads open in Excel: scorecard, indicators, actions, verified; not for users outside the reform team', async () => {
-  for (const [url, head] of [['reform-scorecard', 'Reform code,Reform,Weight %'], ['indicator-compliance', 'Reform code,Reform,Indicator code'], ['corrective-actions', 'ID,Reform code'], ['verified-compliances', 'Reported for,Reform code']]) {
+  for (const [url, head] of [['reform-scorecard', 'Reform code,Reform,Complied,Partially complied,Not complied,Not applicable,Not reported'], ['indicator-compliance', 'Reform code,Reform,Indicator code'], ['corrective-actions', 'ID,Reform code'], ['verified-compliances', 'Reported for,Reform code']]) {
     const r = await piu.get(`/api/reports/${url}.csv`);
     assert.equal(r.statusCode, 200, url);
     assert.match(String(r.headers['content-type']), /text\/csv/);
@@ -128,7 +128,7 @@ await check('CSV downloads open in Excel: scorecard, indicators, actions, verifi
     assert.ok(r.body.replace(/^﻿/, '').startsWith(head), url);
   }
   const sc = (await piu.get('/api/reports/reform-scorecard.csv')).body.replace(/^﻿/, '').split('\r\n');
-  assert.equal(sc.filter(Boolean).length, 14); // header + 12 reforms + portfolio row
+  assert.equal(sc.filter(Boolean).length, 14); // header + 12 reforms + the total row
   assert.equal((await viewer.get('/api/reports/reform-scorecard.csv')).statusCode, 403);
 });
 

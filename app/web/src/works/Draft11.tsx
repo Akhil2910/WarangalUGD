@@ -1,0 +1,227 @@
+/**
+ * The Draft 11 lists in the Masters: the 22 indicators with their parts and pass marks (not in use yet), and the
+ * service standards. Also the reference box on a report form that shows the coming pass marks of an indicator.
+ */
+import { useEffect, useState } from 'react';
+import { PART_EFFECT, STANDARD_STATUS, type DraftIndicator, type IndicatorPart, type PartEffect, type ServiceStandard } from 'shared';
+import { api } from '../api.ts';
+import { Modal } from './Modal.tsx';
+import { Icon } from '../ui.tsx';
+import { fmtDate } from './util.tsx';
+
+type Draft = DraftIndicator & { parts: IndicatorPart[] };
+const live = (d: Draft) => d.parts.filter((p) => p.active);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function PartsTable({ parts, onEdit }: { parts: IndicatorPart[]; onEdit?: (p: IndicatorPart) => void }) {
+  return (
+    <div className="table-wrap"><table className="ms-table d11-parts">
+      <thead><tr><th>No.</th><th>What is checked</th><th>Pass mark</th><th>Effect</th>{onEdit && <th />}</tr></thead>
+      <tbody>
+        {parts.map((p) => (
+          <tr key={p.no} className={p.active ? '' : 'off'}>
+            <td>{p.no}</td>
+            <td>{p.what}{p.measure && <div className="muted small">{p.measure}</div>}</td>
+            <td><b>{p.pass_mark || '—'}</b>{p.to_confirm && <span className="ms-chip warn">To confirm</span>}{!p.active && <span className="ms-chip bad">Switched off</span>}</td>
+            <td className="small">{PART_EFFECT[p.effect]}</td>
+            {onEdit && <td><button className="ms-btn sm" onClick={() => onEdit(p)}>Edit</button></td>}
+          </tr>
+        ))}
+      </tbody>
+    </table></div>
+  );
+}
+
+// ======================= Masters → Draft 11 =======================
+export function DraftList() {
+  const [d, setD] = useState<{ indicators: Draft[]; can_edit: boolean } | null>(null);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  const [pick, setPick] = useState('W-01');
+  const [edit, setEdit] = useState<{ p: IndicatorPart; isNew: boolean } | null>(null);
+  useEffect(() => { api<{ indicators: Draft[]; can_edit: boolean }>('/api/masters/draft11').then(setD).catch((e) => setErr((e as Error).message)); }, [tick]);
+  if (err) return <p className="error">{err}</p>;
+  if (!d) return <p className="muted">Loading…</p>;
+  const sel = d.indicators.find((i) => i.code === pick) ?? d.indicators[0];
+  if (!sel) return <p className="ms-empty">The Draft 11 list is empty.</p>;
+  const parts = d.indicators.flatMap(live);
+  const facts: [string, string][] = [['Theme', sel.theme], ['Checked on', sel.checked_on], ['Period', sel.period], ['Starts', sel.starts], ['Work stage', sel.work_stage], ['KfW link', sel.kfw], ['Records', sel.records], ['Reviews', sel.reviews], ['Verifies', sel.verifies]];
+  const text: [string, string][] = [['Why it matters', sel.why], ['Records used', sel.records_used], ['How it is worked out', sel.measure], ['How the parts combine', sel.combine], ['When there is nothing to check', sel.nothing_due], ['Evidence kept', sel.evidence]];
+  return (
+    <>
+      <div className="ms-note"><Icon name="info" size={16} /><span><b>Not in use yet.</b> These are the {d.indicators.length} indicators and {parts.length} parts of Draft 11 (24 December 2026). Reporting goes on with the indicators in the library until the change-over is approved. {plural(parts.filter((p) => p.to_confirm).length, 'part')} still to be confirmed.</span></div>
+      <div className="ms-lib">
+        <aside className="ms-card ms-reflist">
+          {(['W', 'P'] as const).map((g) => (
+            <div key={g}>
+              <h3>{g === 'W' ? 'Tied to the works' : 'Project'}</h3>
+              {d.indicators.filter((i) => i.grp === g).map((i) => {
+                const tc = live(i).filter((p) => p.to_confirm).length;
+                return (
+                  <button key={i.code} className={`ms-ref ${i.code === sel.code ? 'on' : ''}`} onClick={() => setPick(i.code)}>
+                    <span className="ms-ref-code">{i.code}</span>
+                    <span className="grow"><b>{i.name}</b><small>{plural(live(i).length, 'part')}{tc ? ` · ${tc} to confirm` : ''}</small></span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </aside>
+        <section className="ms-card ms-detail">
+          <div className="ms-detail-h">
+            <div className="grow"><h3><span className="ms-code">{sel.code}</span> {sel.name}</h3><p>{sel.rule}</p></div>
+            {d.can_edit && <div className="ms-actions"><button className="ms-btn primary" onClick={() => setEdit({ isNew: true, p: { indicator: sel.code, no: Math.max(0, ...sel.parts.map((p) => p.no)) + 1, what: '', measure: '', pass_mark: '', pass_type: 'As written', threshold: '', effect: 'status', records: '', to_confirm: false, active: true } })}>+ Part</button></div>}
+          </div>
+          <div className="ms-bar"><span className="ms-chip">{sel.in_use ? 'In use' : 'Not in use'}</span><span className="ms-chip">Continues {sel.earlier.join(' and ')}</span></div>
+          <div className="d11-facts">{facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><em>{k}</em><span>{v}</span></div>)}</div>
+          <h4 className="ms-sec">Parts and pass marks</h4>
+          <PartsTable parts={sel.parts} onEdit={d.can_edit ? (p) => setEdit({ p, isNew: false }) : undefined} />
+          {text.filter(([, v]) => v).map(([k, v]) => <div key={k} className="rf-rule"><span>{k}</span><p>{v}</p></div>)}
+        </section>
+      </div>
+      {edit && <PartForm {...edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); setTick((t) => t + 1); }} />}
+    </>
+  );
+}
+
+function PartForm({ p, isNew, onClose, onSaved }: { p: IndicatorPart; isNew: boolean; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState(p);
+  const [msg, setMsg] = useState('');
+  const save = async () => { setMsg(''); try { await api('/api/masters/draft11/parts', f); onSaved(); } catch (e) { setMsg((e as Error).message); } };
+  return (
+    <Modal size="large" title={isNew ? `${p.indicator} · add part ${p.no}` : `${p.indicator} · part ${p.no}`} onClose={onClose}
+      footer={<><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
+      <div className="ms-form">
+        <label className="field">What is checked<textarea rows={3} value={f.what} onChange={(e) => setF({ ...f, what: e.target.value })} /></label>
+        <label className="field">How it is measured<textarea rows={3} value={f.measure} onChange={(e) => setF({ ...f, measure: e.target.value })} /></label>
+        <div className="ms-row2">
+          <label className="field">Pass mark<input value={f.pass_mark} onChange={(e) => setF({ ...f, pass_mark: e.target.value })} /></label>
+          <label className="field">Effect<select value={f.effect} onChange={(e) => setF({ ...f, effect: e.target.value as PartEffect })}>{(Object.keys(PART_EFFECT) as PartEffect[]).map((k) => <option key={k} value={k}>{PART_EFFECT[k]}</option>)}</select></label>
+        </div>
+        <label className="field">Records<input value={f.records} onChange={(e) => setF({ ...f, records: e.target.value })} /></label>
+        <label className="ms-check"><input type="checkbox" checked={f.to_confirm} onChange={(e) => setF({ ...f, to_confirm: e.target.checked })} /> Still to be confirmed</label>
+        <label className="ms-check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Keep this part (switch off instead of deleting)</label>
+        {msg && <p className="error">{msg}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+// ======================= Masters → Service standards =======================
+interface Standards { standards: ServiceStandard[]; can_edit: boolean; can_approve: boolean }
+export function StandardsList() {
+  const [d, setD] = useState<Standards | null>(null);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [only, setOnly] = useState(false);
+  useEffect(() => { api<Standards>('/api/masters/standards').then(setD).catch((e) => setErr((e as Error).message)); }, [tick]);
+  if (err) return <p className="error">{err}</p>;
+  if (!d) return <p className="muted">Loading…</p>;
+  const n = (s: string) => d.standards.filter((x) => x.latest?.status === s).length;
+  const rows = d.standards.filter((s) => !only || s.latest?.status === 'confirm');
+  const sel = d.standards.find((s) => s.code === open);
+  const saved = () => { setAdding(false); setTick((t) => t + 1); };
+  return (
+    <>
+      <div className="ms-note"><Icon name="info" size={16} /><span>The time limits and other numbers the indicators use. A value is proposed by those who keep the masters, and applies from the date the <b>Commissioner</b> approves it. Earlier values are kept.</span></div>
+      <div className="ms-bar">
+        <span className="ms-chip ok"><i />{n('approved')} approved</span><span className="ms-chip">{n('proposed')} proposed</span>{n('confirm') > 0 && <span className="ms-chip warn">{n('confirm')} to confirm</span>}
+        <label className="ms-check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Only those to confirm</label>
+        <span className="grow" />
+        {d.can_edit && <button className="ms-btn primary" onClick={() => setAdding(true)}>+ Add standard</button>}
+      </div>
+      <div className="ms-card"><div className="table-wrap"><table className="ms-table">
+        <thead><tr><th>Code</th><th>Standard</th><th>Value</th><th>Basis</th><th>Used by</th><th>Status</th></tr></thead>
+        <tbody>
+          {rows.map((s) => (
+            <tr key={s.code} className="click" onClick={() => setOpen(s.code)}>
+              <td><button className="ms-link" onClick={(e) => { e.stopPropagation(); setOpen(s.code); }}>{s.code}</button></td>
+              <td><b>{s.standard}</b><div className="muted small">{s.area}</div></td>
+              <td><b>{(s.in_force ?? s.latest)?.value}</b>{s.in_force && s.latest && s.latest.id !== s.in_force.id && <div className="small muted">{s.latest.status === 'approved' ? `From ${fmtDate(s.latest.effective_from!)}` : 'Proposed'}: {s.latest.value}</div>}</td>
+              <td className="small">{s.basis}</td>
+              <td className="small">{s.used_by}</td>
+              <td><StatusChip s={s} /></td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={6} className="muted">None to confirm.</td></tr>}
+        </tbody>
+      </table></div></div>
+      {sel && <StandardModal key={`${sel.code}-${sel.latest?.id}-${sel.latest?.status}`} s={sel} canEdit={d.can_edit} canApprove={d.can_approve} onClose={() => setOpen(null)} onSaved={saved} />}
+      {adding && <AddStandard onClose={() => setAdding(false)} onSaved={saved} />}
+    </>
+  );
+}
+function StatusChip({ s }: { s: ServiceStandard }) {
+  const st = s.latest?.status ?? 'confirm';
+  return <span className={`ms-chip ${st === 'approved' ? 'ok' : st === 'confirm' ? 'warn' : ''}`}>{STANDARD_STATUS[st]}{st === 'approved' && s.latest?.effective_from ? ` from ${fmtDate(s.latest.effective_from)}` : ''}</span>;
+}
+
+function StandardModal({ s, canEdit, canApprove, onClose, onSaved }: { s: ServiceStandard; canEdit: boolean; canApprove: boolean; onClose: () => void; onSaved: () => void }) {
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
+  const [from, setFrom] = useState('');
+  const [msg, setMsg] = useState('');
+  const send = async (url: string, body: unknown) => { setMsg(''); try { await api(url, body); onSaved(); } catch (e) { setMsg((e as Error).message); } };
+  return (
+    <Modal size="large" title={`${s.code} · ${s.standard}`} onClose={onClose}>
+      <div className="rf-det">
+        <div className="muted small">{s.area}{s.used_by ? ` · used by ${s.used_by}` : ''}</div>
+        {s.basis && <div className="rf-rule"><span>Basis</span><p>{s.basis}</p></div>}
+        <h4 className="ms-sec">Values, newest first</h4>
+        <ul className="d11-vals">
+          {s.values.map((v) => (
+            <li key={v.id}><b>{v.value}</b> <span className={`ms-chip ${v.status === 'approved' ? 'ok' : v.status === 'confirm' ? 'warn' : ''}`}>{STANDARD_STATUS[v.status]}{v.effective_from ? ` from ${fmtDate(v.effective_from)}` : ''}</span>
+              {s.in_force?.id === v.id && <span className="ms-chip ok"><i />In force</span>}
+              <div className="muted small">{[v.set_by_name && `Proposed by ${v.set_by_name}`, v.approved_by_name && `approved by ${v.approved_by_name}`, v.note].filter(Boolean).join(' · ')}</div></li>
+          ))}
+        </ul>
+        {canApprove && s.latest?.status === 'proposed' && (
+          <div className="pc-form">
+            <label className="field">Applies from<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+            <div className="row-btns"><button className="btn primary" disabled={!from} onClick={() => send(`/api/masters/standards/${s.code}/approve`, { value_id: s.latest!.id, effective_from: from })}>Approve “{s.latest.value}”</button></div>
+          </div>
+        )}
+        {canEdit && (
+          <div className="pc-form">
+            <label className="field">New value<input value={value} onChange={(e) => setValue(e.target.value)} /></label>
+            <label className="field">Why it changes (optional)<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
+            <div className="row-btns"><button className="btn" disabled={!value.trim()} onClick={() => send(`/api/masters/standards/${s.code}/value`, { value, note })}>Propose this value</button></div>
+          </div>
+        )}
+        {msg && <p className="error">{msg}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+function AddStandard({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ code: 'SS-', area: '', standard: '', value: '', basis: '', used_by: '' });
+  const [msg, setMsg] = useState('');
+  const save = async () => { setMsg(''); try { await api('/api/masters/standards', { ...f, code: f.code.trim().toUpperCase() }); onSaved(); } catch (e) { setMsg((e as Error).message); } };
+  const field = (k: keyof typeof f, label: string) => <label className="field">{label}<input value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
+  return (
+    <Modal title="Add a service standard" onClose={onClose} footer={<><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
+      <div className="ms-form">
+        <div className="ms-row2">{field('code', 'Code')}{field('area', 'Area')}</div>
+        {field('standard', 'Standard')}{field('value', 'Value')}{field('basis', 'Basis')}{field('used_by', 'Used by')}
+        {msg && <p className="error">{msg}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+// ======================= on a report form =======================
+/** The coming pass marks of an indicator, for the person choosing the result. They do not decide it. */
+export function PassMarks({ code }: { code: string }) {
+  const [list, setList] = useState<Draft[]>([]);
+  useEffect(() => { api<{ indicators: Draft[] }>(`/api/draft11/for/${encodeURIComponent(code)}`).then((r) => setList(r.indicators)).catch(() => setList([])); }, [code]);
+  if (!list.length) return null;
+  return (
+    <details className="d11-ref">
+      <summary className="small">Pass marks in Draft 11 (for reference, not in use yet)</summary>
+      {list.map((i) => <div key={i.code}><p className="small"><b>{i.code}</b> {i.name}</p><PartsTable parts={live(i)} /></div>)}
+    </details>
+  );
+}

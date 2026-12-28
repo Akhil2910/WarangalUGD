@@ -12,7 +12,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { REFORMS, REPORT_STATUS, ROLE_LABEL, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
+import { REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
@@ -50,14 +50,8 @@ async function editorsOf(q: Q, action: Action): Promise<string[]> {
   return out;
 }
 
-/** Each reform's weight (%) in the portfolio compliance index; a reform with no row weighs 0. */
-export async function reformWeights(q: Q): Promise<Record<string, number>> {
-  const rows = await q<{ code: string; weight: unknown }>(`SELECT code, weight FROM reform_weights WHERE ulb_id = ${U()}`);
-  return Object.fromEntries(rows.map((r) => [r.code, Number(r.weight)]));
-}
-
 /** The first regular (not "throughout") stage: a stretch at it has not started. */
-const firstStage = (stages: WorkStage[]) => stages.filter((s) => !s.throughout).map((s) => s.no).sort((a, b) => a - b)[0] ?? 0;
+export const firstStage = (stages: WorkStage[]) => stages.filter((s) => !s.throughout).map((s) => s.no).sort((a, b) => a - b)[0] ?? 0;
 /** Is this work indicator due on a stretch at this work stage? */
 export function dueAt(ind: Pick<Indicator, 'stage_no'>, stageNo: number, stages: WorkStage[]) {
   const st = stages.find((s) => s.no === ind.stage_no);
@@ -98,6 +92,18 @@ function shape(r: RepRow, steps: StepRow[], u: SessionUser | null, checks: Evide
   };
 }
 
+/** The Site Engineer (AEE or DEE of the area) explains why a stage was skipped. */
+const mayExplain = (u: SessionUser, st: { admin_zone: string; ward: number }) => (u.role === 'aee' || u.role === 'dee') && inArea(u, st);
+
+/** Moves that skipped a stage and still wait for the Site Engineer's explanation, newest first. */
+async function openSkips(q: Q) {
+  const rows = await q<{ id: string; stretch_code: string; skipped: number[]; to_no: number; at: unknown; road_name: string | null; admin_zone: string; ward: number }>(
+    `SELECT m.id, m.stretch_code, m.skipped, m.to_no, m.at, s.road_name, s.admin_zone, s.ward FROM stage_moves m
+     JOIN stretches s ON s.code = m.stretch_code AND s.ulb_id = m.ulb_id AND s.deleted_at IS NULL AND NOT s.hidden
+     WHERE m.ulb_id = ${U()} AND m.skipped <> '[]'::jsonb AND m.explanation = '' ORDER BY m.id DESC`);
+  return rows.map((r) => ({ ...r, id: Number(r.id), at: iso(r.at) }));
+}
+
 /** The work-indicator panel of one stretch: its work stage, the indicators due now, and every report made on it. */
 export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const st = await loadStretch(q, code);
@@ -126,13 +132,14 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const dueIds = new Set(due.map((d) => d.id));
   // indicators of other stages that already have reports on this stretch
   const earlier = inds.filter((i) => !dueIds.has(i.id) && latest.has(i.id)).map((i) => ({ ...row(i), can_report: false }));
-  const moves = await q<{ from_no: number | null; to_no: number; note: string; at: unknown; by_name: string | null }>(
-    `SELECT m.from_no, m.to_no, m.note, m.at, us.name AS by_name FROM stage_moves m LEFT JOIN users us ON us.id = m.by_user
-     WHERE m.ulb_id = ${U()} AND m.stretch_code = $1 ORDER BY m.at DESC LIMIT 20`, [code]);
+  const moves = await q<{ id: string; from_no: number | null; to_no: number; note: string; at: unknown; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null; explained_at: unknown }>(
+    `SELECT m.id, m.from_no, m.to_no, m.note, m.at, us.name AS by_name, m.skipped, m.explanation, ex.name AS explained_by_name, m.explained_at
+     FROM stage_moves m LEFT JOIN users us ON us.id = m.by_user LEFT JOIN users ex ON ex.id = m.explained_by
+     WHERE m.ulb_id = ${U()} AND m.stretch_code = $1 ORDER BY m.id DESC`, [code]);
   return {
     code, stage_no: stageNo, stages, suggested_stage: SUGGEST[st.stage] ?? null,
-    due, earlier, moves: moves.map((m) => ({ ...m, at: iso(m.at) })),
-    can: { set_stage: has(u, 'stage.set') && area, report: canReport },
+    due, earlier, moves: moves.map((m) => ({ ...m, id: Number(m.id), at: iso(m.at), explained_at: iso(m.explained_at) })),
+    can: { set_stage: has(u, 'stage.set') && area, report: canReport, explain: mayExplain(u, st) },
   };
 }
 
@@ -181,6 +188,11 @@ export async function workTasks(q: Q, u: SessionUser) {
     const n = Number(r.n);
     if (n) tasks.push({ kind: 'work', tone: 'wait', title: `${verb}: ${n} work-indicator report${n === 1 ? '' : 's'} on work stretches`, detail: REPORT_STATUS[status].label, due: null, link: { type: 'work', status } });
   }
+  if (u.role === 'aee' || u.role === 'dee') {
+    const mine = (await openSkips(q)).filter((s) => mayExplain(u, s));
+    for (const s of mine.slice(0, 10))
+      tasks.push({ kind: 'work', tone: 'due', title: `Explain the skipped stage${s.skipped.length === 1 ? '' : 's'} ${s.skipped.join(', ')}: ${s.stretch_code}`, detail: `${s.road_name || 'Work stretch'} was moved to stage ${s.to_no}${mine.length > 10 ? ` · ${mine.length} stretches wait in all` : ''}`, due: null, link: { type: 'stage_skip', code: s.stretch_code } });
+  }
   if (has(u, 'reform.report')) {
     const [r] = await q<{ n: string }>(
       `SELECT count(*) AS n FROM (SELECT DISTINCT ON (stretch_code, indicator_id) status FROM work_reports WHERE ulb_id = ${U()}
@@ -196,7 +208,8 @@ const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.stri
 const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]) });
 const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
 const manyBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), note: z.string().trim().max(2000).default('') });
-const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default('') });
+const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default(''), explanation: z.string().trim().max(1000).default('') });
+const explainBody = z.object({ explanation: z.string().trim().min(5, 'Say why the stage was skipped.').max(1000) });
 const stageBody = z.object({
   no: z.number().int().min(0).max(99), label: z.string().trim().min(2).max(80), what: z.string().trim().max(2000).default(''),
   records: z.string().trim().max(2000).default(''), color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Colour: #rrggbb').default('#94a3b8'),
@@ -213,7 +226,6 @@ const indBody = z.object({
   freq: z.enum(['monthly', 'quarterly', 'yearly', 'once']).default('once'), sort: z.number().int().min(0).max(10000).default(0), active: z.boolean().default(true),
   weight: z.number().min(0).max(100).nullable().default(null), critical: z.boolean().default(false),
 });
-const weightsBody = z.object({ weights: z.record(z.string().regex(/^R\d\d$/), z.number().min(0).max(100)) });
 
 export function registerWorkIndicators(app: FastifyInstance, db: Db) {
   const q: Q = db.query.bind(db);
@@ -228,29 +240,9 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- masters ----------
   app.get('/api/masters', async (req) => ({
-    reforms: REFORMS, weights: await reformWeights(q), stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
+    reforms: REFORMS, stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
     editors: await editorsOf(q, 'reform.masters'),
   }));
-
-  /** The reforms' weights in the portfolio index; they must add up to 100%. */
-  app.post('/api/masters/reform-weights', async (req) => {
-    const u = req.user!;
-    if (!has(u, 'reform.masters')) throw new HttpError(403, 'Only those who keep the masters can change the weights.');
-    const b = parse(weightsBody, req.body);
-    const codes = REFORMS.map((r) => r.code as string);
-    if (Object.keys(b.weights).some((c) => !codes.includes(c))) throw new HttpError(400, 'Unknown reform code.');
-    const before = await reformWeights(q);
-    const merged = { ...before, ...b.weights };
-    const total = codes.reduce((a, c) => a + (merged[c] ?? 0), 0);
-    if (Math.abs(total - 100) > 0.05) throw new HttpError(400, `The weights add up to ${Math.round(total * 100) / 100}%; they must add up to 100%.`);
-    await db.tx(async (t) => {
-      for (const [c, w] of Object.entries(b.weights))
-        await t(`INSERT INTO reform_weights (ulb_id, code, weight, updated_by) VALUES (${U()},$1,$2,$3)
-                 ON CONFLICT (ulb_id, code) DO UPDATE SET weight = $2, updated_by = $3, updated_at = now()`, [c, w, u.id]);
-    });
-    await audit(db, u.id, 'reform_weights_changed', { before, after: merged });
-    return { ok: true };
-  });
 
   app.post('/api/masters/stages', async (req) => {
     const u = req.user!;
@@ -317,12 +309,37 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
       if (stage.throughout) throw new HttpError(400, `"${stage.label}" holds checks made all through the works; a stretch is not set to it.`);
       const from = (st as unknown as { work_stage: number | null }).work_stage;
       if (from === b.to) return null;
+      // stages are taken in order; a skip is saved, and flagged for the Site Engineer to explain
+      const stages = await stagesOf(t);
+      const past = await t<{ from_no: number | null; to_no: number; skipped: number[] }>(`SELECT from_no, to_no, skipped FROM stage_moves WHERE ulb_id = ${U()} AND stretch_code = $1`, [code]);
+      const skipped = skippedStages(from ?? firstStage(stages), b.to, stages, past.flatMap((m) => [...(m.from_no === null ? [] : [m.from_no]), m.to_no, ...m.skipped]));
+      const why = skipped.length && mayExplain(u, st) ? b.explanation : '';
       await t(`UPDATE stretches SET work_stage = $2 WHERE code = $1 AND ulb_id = ${U()}`, [code, b.to]);
-      await t(`INSERT INTO stage_moves (ulb_id, stretch_code, from_no, to_no, note, by_user) VALUES (${U()},$1,$2,$3,$4,$5)`, [code, from, b.to, b.note, u.id]);
-      return { code, from, to: b.to, note: b.note };
+      await t(`INSERT INTO stage_moves (ulb_id, stretch_code, from_no, to_no, note, by_user, skipped, explanation, explained_by, explained_at) VALUES (${U()},$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+        [code, from, b.to, b.note, u.id, JSON.stringify(skipped), why, why ? u.id : null, why ? new Date().toISOString() : null]);
+      return { code, from, to: b.to, note: b.note, skipped, explanation: why };
     });
     if (moved) await audit(db, u.id, 'work_stage_set', moved);
-    return { ok: true, unchanged: !moved };
+    return { ok: true, unchanged: !moved, skipped: moved?.skipped ?? [] };
+  });
+
+  /** The Site Engineer explains a skipped stage; the explanation is kept with the move and is given once. */
+  app.post<{ Params: { code: string; id: string } }>('/api/stretches/:code/stage-moves/:id/explain', async (req) => {
+    const u = req.user!;
+    const code = codeOf(req.params);
+    const b = parse(explainBody, req.body);
+    if (!/^\d{1,15}$/.test(req.params.id)) throw new HttpError(404, 'Stage change not found.');
+    await db.tx(async (t) => {
+      const st = await loadStretch(t, code);
+      if (!mayExplain(u, st)) throw new HttpError(403, 'The Site Engineer (AEE or DEE) of this area explains a skipped stage.');
+      const [m] = await t<{ skipped: number[]; explanation: string }>(`SELECT skipped, explanation FROM stage_moves WHERE id = $1 AND ulb_id = ${U()} AND stretch_code = $2 FOR UPDATE`, [req.params.id, code]);
+      if (!m) throw new HttpError(404, 'Stage change not found.');
+      if (!m.skipped.length) throw new HttpError(400, 'No stage was skipped in this change.');
+      if (m.explanation) throw new HttpError(409, 'This is already explained.');
+      await t('UPDATE stage_moves SET explanation = $2, explained_by = $3, explained_at = now() WHERE id = $1', [req.params.id, b.explanation, u.id]);
+    });
+    await audit(db, u.id, 'stage_skip_explained', { code, move: Number(req.params.id), explanation: b.explanation });
+    return { ok: true };
   });
 
   app.post<{ Params: { code: string; id: string } }>('/api/stretches/:code/work/:id/report', async (req) => {
@@ -441,5 +458,5 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     };
   });
 
-  app.get('/api/work-summary', async () => ({ stages: await stagesOf(q, true), indicators: await workSummary(q) }));
+  app.get('/api/work-summary', async () => ({ stages: await stagesOf(q, true), indicators: await workSummary(q), skips: await openSkips(q) }));
 }

@@ -304,6 +304,14 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
       await t(`INSERT INTO indicator_master (ulb_id, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active)
                SELECT $1, kind, code, reform, stage_no, name, checked, rule, measure, recorded_in, freq, sort, active FROM indicator_master WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO reform_weights (ulb_id, code, weight) SELECT $1, code, weight FROM reform_weights WHERE ulb_id = 1 ON CONFLICT DO NOTHING`, [ulb]);
+      // the Draft 11 lists (not in use yet) and the service standards; the values start as proposals of the new ULB
+      const dcols = 'code, grp, name, theme, reform, earlier, kfw, checked_on, period, starts, work_stage, records, reviews, verifies, why, rule, records_used, measure, combine, nothing_due, evidence, sort';
+      await t(`INSERT INTO draft_indicators (ulb_id, ${dcols}) SELECT $1, ${dcols} FROM draft_indicators WHERE ulb_id = 1`, [ulb]);
+      const pcols = 'indicator, no, what, measure, pass_mark, pass_type, threshold, effect, records, to_confirm, active';
+      await t(`INSERT INTO indicator_parts (ulb_id, ${pcols}) SELECT $1, ${pcols} FROM indicator_parts WHERE ulb_id = 1`, [ulb]);
+      await t(`INSERT INTO service_standards (ulb_id, code, area, standard, basis, used_by, sort) SELECT $1, code, area, standard, basis, used_by, sort FROM service_standards WHERE ulb_id = 1`, [ulb]);
+      await t(`INSERT INTO service_standard_values (ulb_id, code, value, status, note)
+               SELECT DISTINCT ON (code) $1::int, code, value, CASE status WHEN 'confirm' THEN 'confirm' ELSE 'proposed' END, 'Starting list' FROM service_standard_values WHERE ulb_id = 1 ORDER BY code, id DESC`, [ulb]);
       await t(`INSERT INTO users (email, name, designation, role, role_key, areas, password_hash, must_change_password, active, ulb_id)
                VALUES ($1,$2,'System Admin','system_admin','system_admin','{"all":true}',$3,true,true,$4)`, [b.admin.email, b.admin.name, hash, ulb]);
       return ulb;

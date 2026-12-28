@@ -1,6 +1,6 @@
 /**
  * Masters and work indicators (migration 020): the stage list and both indicator lists from the GWMC workbook;
- * adding and changing masters; the work stage of a stretch set by hand; the work indicators due at that stage
+ * adding and changing masters; the work stage of a stretch, in order; the work indicators due at that stage
  * (and the "throughout the works" ones once started); each stretch report going PIU → PMU → Commissioner → PDMC;
  * passing many on at once; the reform summary; My tasks; the older 22-item checklist switched off on stretches.
  * Run:  npm run test:workind -w server
@@ -90,7 +90,7 @@ await check('masters: only PMU / Commissioner add and change them; checks on cod
   assert.equal(rf.reforms.find((r) => r.code === 'R01')!.indicators[0].periods.length, 4);
 });
 
-await check('work stage set by hand from the stage list, with history; it decides the indicators due', async () => {
+await check('work stage set from the stage list, with history; it decides the indicators due', async () => {
   let w = await work();
   assert.equal(w.stage_no, 0);
   assert.deepEqual(w.due.map((d) => d.code).sort(), ['R04-S1', 'R12-S2']); // stage 0; not started, so no "throughout" checks
@@ -192,7 +192,7 @@ await check('the older 22-item checklist is off on stretches (no items, no gates
   assert.ok(card.compliance.stages.flatMap((s) => s.items).length > 0);
 });
 
-await check('results: Complied / Partially complied / Not complied / Not applicable; partial and not complied need a note; score counts partial as half', async () => {
+await check('results: Complied / Partially complied / Not complied / Not applicable; partial and not complied need a note', async () => {
   const d = (await work()).due.find((x) => x.code === 'R01-S1' && x.stage_no === 4)!;
   assert.equal((await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'partial', files: [await doc()] })).statusCode, 400);
   assert.equal((await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'pass2', note: 'x', files: [await doc()] })).statusCode, 400);
@@ -203,9 +203,6 @@ await check('results: Complied / Partially complied / Not complied / Not applica
   await comm.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
   const s = (await piu.get('/api/work-summary')).json() as { indicators: { id: number; partial: number; complied: number; not_complied: number }[] };
   assert.equal(s.indicators.find((x) => x.id === d.id)!.partial, 1);
-  const { complianceScore } = await import('shared');
-  assert.equal(complianceScore({ complied: 1, partial: 1, not_complied: 0 }), 0.75);
-  assert.equal(complianceScore({ complied: 0, partial: 0, not_complied: 0 }), null);
 });
 
 await check("masters: the System Admin can add and change them too; read-only users are told who can", async () => {

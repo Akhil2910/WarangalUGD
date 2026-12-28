@@ -33,6 +33,29 @@ export interface Indicator { id: number; kind: IndicatorKind; code: string; refo
 /** A stage of the works (the Stages master). "throughout" stages hold checks made all through the works. */
 export interface WorkStage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 
+// ---------------- the Draft 11 lists (loaded, not in use until the change-over is approved) ----------------
+/** What a part does to the result: counts toward the status, raises an issue, is shown only, or has no record yet. */
+export type PartEffect = 'status' | 'flag' | 'report' | 'none';
+export const PART_EFFECT: Record<PartEffect, string> = { status: 'Counts toward the status', flag: 'Raises an issue only', report: 'Shown with the result only', none: 'No record covers it yet' };
+export interface IndicatorPart { indicator: string; no: number; what: string; measure: string; pass_mark: string; pass_type: string; threshold: string; effect: PartEffect; records: string; to_confirm: boolean; active: boolean }
+export interface DraftIndicator {
+  code: string; grp: 'W' | 'P'; name: string; theme: string; reform: string; /** codes under which reports have been made so far */ earlier: string[]; kfw: string; checked_on: string; period: string; starts: string; work_stage: string;
+  records: string; reviews: string; verifies: string; why: string; rule: string; records_used: string; measure: string; combine: string; nothing_due: string; evidence: string; in_use: boolean;
+}
+/** A service standard's value: still to be confirmed, proposed, or approved by the Commissioner from a date. */
+export type StandardStatus = 'confirm' | 'proposed' | 'approved';
+export const STANDARD_STATUS: Record<StandardStatus, string> = { confirm: 'To confirm', proposed: 'Proposed', approved: 'Approved' };
+export interface StandardValue { id: number; value: string; status: StandardStatus; effective_from: string | null; note: string; set_by_name: string | null; set_at: string | null; approved_by_name: string | null; approved_at: string | null }
+export interface ServiceStandard { code: string; area: string; standard: string; basis: string; used_by: string; values: StandardValue[]; in_force: StandardValue | null; latest: StandardValue | null }
+
+/**
+ * The stages a move goes past: the stages in use between the two, less those the stretch has already been at or that
+ * were flagged before (so correcting a mistake does not flag the same stage twice). Moving back skips nothing.
+ */
+export function skippedStages(from: number, to: number, stages: Pick<WorkStage, 'no' | 'throughout' | 'active'>[], seen: number[] = []): number[] {
+  return stages.filter((s) => s.active && !s.throughout && s.no > from && s.no < to && !seen.includes(s.no)).map((s) => s.no).sort((a, b) => a - b);
+}
+
 /** The reporting chain. Each step is done by a different person. */
 export const REFORM_STEPS = [
   { key: 'submitted', label: 'PIU Officer', role: 'Reports (Level 1)', action: 'reform.report' },
@@ -57,13 +80,6 @@ export const REPORT_STATUS: Record<PeriodStatus, { label: string; tone: 'ok' | '
 export type ReformResult = 'pass' | 'partial' | 'fail' | 'na';
 export const REFORM_RESULT: Record<ReformResult, string> = { pass: 'Complied', partial: 'Partially complied', fail: 'Not complied', na: 'Not applicable' };
 export const RESULT_SHORT: Record<ReformResult, string> = { pass: 'Complied', partial: 'Partial', fail: 'Not complied', na: 'N/A' };
-/** Compliance score: Complied 1, Partially complied 0.5, Not complied 0; Not applicable is left out. */
-export const RESULT_SCORE: Record<Exclude<ReformResult, 'na'>, number> = { pass: 1, partial: 0.5, fail: 0 };
-export function complianceScore(c: { complied: number; partial: number; not_complied: number }): number | null {
-  const n = c.complied + c.partial + c.not_complied;
-  return n ? (c.complied + 0.5 * c.partial) / n : null;
-}
-
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** The periods that can be reported for an indicator, newest first: 12 months, 4 quarters (April–March year), 3 years, or once. */
 export function reformPeriods(freq: IndicatorFreq, today: string): { key: string; label: string }[] {
@@ -89,19 +105,7 @@ export function reformPeriods(freq: IndicatorFreq, today: string): { key: string
   });
 }
 
-// ---------------- scorecard and corrective actions ----------------
-/** Green / Amber / Red, as in the Telangana UCF reform scorecard: no data = grey; any critical Not complied = red;
- *  otherwise green at 90% or more, amber at 75% or more, red below. */
-export type Rag = 'green' | 'amber' | 'red' | 'grey';
-export const RAG_LABEL: Record<Rag, string> = { green: 'Green', amber: 'Amber', red: 'Red', grey: 'No data' };
-export const RAG_TARGET = 0.9;
-export const RAG_AMBER = 0.75;
-export function ragOf(score: number | null, critical: number): Rag {
-  if (score === null) return 'grey';
-  if (critical > 0) return 'red';
-  return score >= RAG_TARGET ? 'green' : score >= RAG_AMBER ? 'amber' : 'red';
-}
-
+// ---------------- corrective actions ----------------
 export type ActionSeverity = 'low' | 'medium' | 'high';
 export const ACTION_SEVERITY: Record<ActionSeverity, string> = { low: 'Low', medium: 'Medium', high: 'High' };
 /** Days allowed to put a finding right, by severity (the due date can be changed by the PMU or the Commissioner). */
