@@ -182,6 +182,20 @@ await check('calendar: counted from the day a role is given; marked done once, b
   assert.equal((await set('C-01', { every: 'quarter' })).statusCode, 409); // recorded already
 });
 
+await check('an added role joins the built-in ones: it can be given an activity, and its person is reminded', async () => {
+  const keys = async () => ((await pmu.get('/api/masters/activities')).json() as { roles: { key: string }[] }).roles.map((r) => r.key);
+  const before = await keys();
+  await db.query(`INSERT INTO roles (ulb_id, key, label, base_role, builtin, active, sort) VALUES (1, 'r_accounts', 'PIU Accounts Officer', 'piu_officer', false, true, 100)`);
+  assert.deepEqual(await keys(), [...before, 'r_accounts']);
+  ok(await set('C-05', { done_roles: ['r_accounts', 'dee'], check_roles: ['pmu_officer'], remind_days: 60 }));
+  assert.equal((await tasks(piu)).filter((t) => /returns filed/.test(t.title)).length, 0);
+  await db.query(`UPDATE users SET role_key = 'r_accounts' WHERE role = 'piu_officer'`);
+  assert.equal((await tasks(piu)).filter((t) => /returns filed/.test(t.title)).length, 1);
+  await db.query(`UPDATE users SET role_key = NULL WHERE role_key = 'r_accounts'`);
+  await db.query(`UPDATE roles SET active = false WHERE key = 'r_accounts'`);
+  assert.deepEqual(await keys(), before);
+});
+
 await check('activities can be added and switched off', async () => {
   const add = { code: 'T-03', name: 'Lay the pipe', kind: 'stage', start_stage: 1, end_stage: 3, days: 4 };
   ok(await pmu.post('/api/masters/activities', add));

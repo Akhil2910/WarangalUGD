@@ -198,12 +198,14 @@ function RolePick({ label, value, roles, onToggle }: { label: string; value: str
 }
 
 function ActivityForm({ a, d, onClose, onSaved }: { a: Activity | null; d: MData; onClose: () => void; onSaved: () => void }) {
+  // a role switched off since it was chosen drops out here
+  const known = (keys?: string[]) => (keys ?? []).filter((k) => d.roles.some((r) => r.key === k));
   const s = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v));
   const regular = d.stages.filter((x) => !x.throughout);
   const [f, setF] = useState({
     code: a?.code ?? '', name: a?.name ?? '', kind: a?.kind ?? ('calendar' as ActivityKind), start_stage: s(a?.start_stage ?? regular[0]?.no), end_stage: s(a?.end_stage ?? regular[1]?.no), days: s(a?.days), trunk_days: s(a?.trunk_days),
-    every: a?.every ?? ('month' as ActivityEvery), due_day: s(a?.due_day), due_month: s(a?.due_month ?? 4), standard: a?.standard ?? '', done_roles: a?.done_roles ?? [], check_roles: a?.check_roles ?? [], late1_roles: a?.late1_roles ?? [], late1_days: s(a?.late1_days ?? 7),
-    late2_roles: a?.late2_roles ?? [], late2_days: s(a?.late2_days ?? 15), remind_days: s(a?.remind_days ?? 3), active: a?.active ?? true,
+    every: a?.every ?? ('month' as ActivityEvery), due_day: s(a?.due_day), due_month: s(a?.due_month ?? 4), standard: a?.standard ?? '', done_roles: known(a?.done_roles), check_roles: known(a?.check_roles), late1_roles: known(a?.late1_roles), late1_days: s(a?.late1_days ?? 7),
+    late2_roles: known(a?.late2_roles), late2_days: s(a?.late2_days ?? 15), remind_days: s(a?.remind_days ?? 3), active: a?.active ?? true,
   });
   const toggle = (k: 'done_roles' | 'check_roles' | 'late1_roles' | 'late2_roles') => (r: string) => setF((x) => ({ ...x, [k]: x[k].includes(r) ? x[k].filter((y) => y !== r) : [...x[k], r] }));
   const [msg, setMsg] = useState('');

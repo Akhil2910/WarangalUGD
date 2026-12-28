@@ -25,11 +25,15 @@ async function activities(q: Q, all = false): Promise<Activity[]> {
   const rows = await q<Activity>(`SELECT ${COLS} FROM activity_master WHERE ulb_id = ${U()} ${all ? '' : 'AND active'} ORDER BY sort, code`);
   return rows.map((r) => ({ ...r, id: Number(r.id) }));
 }
-/** The roles an activity can be given to: those in use in this ULB. */
+/** The roles an activity can be given to: the built-in ones (renamed or switched off as this ULB has set) and its own added ones. */
 async function roleList(q: Q): Promise<{ key: string; label: string }[]> {
-  const rows = await q<{ key: string; label: string }>(`SELECT key, label FROM roles WHERE ulb_id = ${U()} AND active ORDER BY sort, label`);
-  const list = rows.length ? rows : (Object.keys(ROLE_LABEL) as Role[]).map((key) => ({ key, label: ROLE_LABEL[key] }));
-  return list.filter((r) => r.key !== 'super_admin' && r.key !== 'viewer');
+  const rows = await q<{ key: string; label: string; active: boolean }>(`SELECT key, label, active FROM roles WHERE ulb_id = ${U()} ORDER BY sort, label`);
+  const builtin = Object.keys(ROLE_LABEL) as Role[];
+  const list = [
+    ...builtin.map((key) => rows.find((r) => r.key === key) ?? { key, label: ROLE_LABEL[key], active: true }),
+    ...rows.filter((r) => !(builtin as string[]).includes(r.key)),
+  ];
+  return list.filter((r) => r.active && r.key !== 'super_admin' && r.key !== 'viewer').map(({ key, label }) => ({ key, label }));
 }
 
 interface St { code: string; road_name: string | null; ward: number; admin_zone: string; work_stage: number; max_dia_mm: number | null; max_depth_m: number | null }
