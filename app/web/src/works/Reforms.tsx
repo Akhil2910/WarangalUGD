@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
-import { PassMarks } from './Draft11.tsx';
+import { live, PassMarks, ReformChecks, type Draft } from './Draft11.tsx';
 import { answersOf, ICode, PartsForm, PartsView, suggestedOf, type Answers } from './Parts.tsx';
 import { OfficeNote } from './Office.tsx';
 import { Modal } from './Modal.tsx';
@@ -52,13 +52,13 @@ function standing(r: Reform, mine: number): { tone: 'bad' | 'due' | 'wait' | 'ok
   return { tone: 'due', label: 'To report' };
 }
 
-/** Share done: project indicators reviewed; for a reform with only work indicators, the share of due stretch checks reported. */
+/** Share done: project indicators reviewed; for a reform with only work indicators, the share of due stretch reports made. */
 function progress(r: Reform) {
   const now = r.indicators.length - r.counts.not_due;
   if (now) return { v: r.counts.reviewed / now, label: `${r.counts.reviewed}/${now} approved` };
   const due = wsum(r.work, 'due');
   if (!due) return { v: 0, label: r.work.length || r.indicators.length ? 'Nothing due yet' : '—' };
-  return { v: (due - wsum(r.work, 'to_report')) / due, label: `${n0(due - wsum(r.work, 'to_report'))}/${n0(due)} checks reported` };
+  return { v: (due - wsum(r.work, 'to_report')) / due, label: `${n0(due - wsum(r.work, 'to_report'))}/${n0(due)} stretch reports made` };
 }
 
 function Ring({ v, tone }: { v: number; tone: string }) {
@@ -79,6 +79,8 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
   const [stage, setStage] = useState<Stage>('all');
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ list: Draft[]; on: boolean }>({ list: [], on: false });
+  useEffect(() => { Promise.all([api<{ indicators: Draft[] }>('/api/masters/draft11'), api<{ on: boolean }>('/api/masters/combined')]).then(([a, b]) => setDraft({ list: a.indicators, on: b.on })).catch(() => {}); }, [tick]);
   const [ages, setAges] = useState<Record<string, { n: number; oldest_days: number | null }> | null>(null);
   useEffect(() => { api<{ reforms: Reform[] }>('/api/reforms').then(setData); api<{ project: Record<string, { n: number; oldest_days: number | null }> }>('/api/reforms/pipeline').then((x) => setAges(x.project)).catch(() => {}); }, [tick]);
   useEffect(() => { if (focus) setOpen(focus); }, [focus]);
@@ -93,8 +95,16 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
   const wChain = wsum(work, 'submitted') + wsum(work, 'checked_n') + wsum(work, 'approved');
   const tally = (k: 'complied' | 'partial' | 'not_complied') => data.reforms.reduce((a, r) => a + r.counts[k], 0) + wsum(work, k);
   const res = { complied: tally('complied'), partial: tally('partial'), not_complied: tally('not_complied') };
+  const covered = new Set(draft.list.flatMap((d) => d.earlier));
+  /** a reform's indicators in the combined list, with any added in Masters that the list does not hold */
+  const inList = (r: Reform) => draft.list.filter((d) => d.reform === r.code);
+  const held = (r: Reform) => {
+    const l = inList(r), own = new Set([...r.indicators, ...r.work].map((i) => i.code).filter((c) => !covered.has(c)));
+    return { n: l.length + own.size, checks: l.reduce((a, d) => a + live(d).length, 0) };
+  };
+  const tot = data.reforms.reduce((a, r) => { const h = held(r); return { n: a.n + h.n, checks: a.checks + h.checks }; }, { n: 0, checks: 0 });
   const text = q.trim().toLowerCase();
-  const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.show} ${i.code} ${i.was} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.show} ${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
+  const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.show} ${i.code} ${i.was} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.show} ${w.code} ${w.name}`).join(' ')} ${inList(r).map((d) => `${d.code} ${d.name} ${d.rule} ${live(d).map((p) => p.what).join(' ')}`).join(' ')}`.toLowerCase().includes(text);
   const detail = pick ? data.reforms.find((r) => r.code === pick) ?? null : null;
   const idx = detail ? data.reforms.indexOf(detail) : -1;
   const done = at(4);
@@ -118,8 +128,13 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
         </div>
         <div className="rf-kpis">
           <div className="rf-kpi"><b>{data.reforms.length}</b><span>Reforms</span></div>
-          <div className="rf-kpi"><b>{all.length}</b><span>Project indicators</span></div>
-          <div className="rf-kpi"><b>{new Set(work.map((w) => w.code)).size}</b><span>Work indicators · {work.length} stage checks</span></div>
+          {tot.checks > 0 ? <>
+            <div className="rf-kpi"><b>{tot.n}</b><span>Indicators in the combined list</span></div>
+            <div className="rf-kpi"><b>{tot.checks}</b><span>Checks inside them</span></div>
+          </> : <>
+            <div className="rf-kpi"><b>{all.length}</b><span>Project indicators</span></div>
+            <div className="rf-kpi"><b>{new Set(work.map((w) => w.code)).size}</b><span>Work indicators · {work.length} stage checks</span></div>
+          </>}
           <div className="rf-kpi"><b>{n0(res.complied)}</b><span>Complied · {n0(res.partial)} partial, {n0(res.not_complied)} not complied (approved)</span></div>
           <div className="rf-kpi"><b>{n0(r0(data.reforms) + wChain)}</b><span>Awaiting a step in the chain</span></div>
           <button className={`rf-kpi act ${mine ? 'hot' : ''}`} onClick={() => { setPick(null); setStage(stage === 'mine' ? 'all' : 'mine'); }}><b>{mine}</b><span>Need my action ›</span></button>
@@ -168,6 +183,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
             <div className="grow"><h3>{detail.title}</h3><p>{detail.summary}</p></div>
             <div className="rf-dring"><Ring v={progress(detail).v} tone={standing(detail, detail.indicators.filter(needsMe).length).tone} /><span className="small muted">{progress(detail).label}</span></div>
           </div>
+          <ReformChecks key={detail.code} list={inList(detail)} on={draft.on} onMasters={onMasters} />
           <div className="rf-dsec">
             <div className="rf-sec-h"><h4>Project indicators</h4><span className="muted small">Reported for the whole project, each period</span></div>
             {detail.indicators.length ? detail.indicators.map((i) => <IndRow key={i.code} i={i} onOpen={() => setOpen({ code: i.code })} />) : <p className="rf-noind">No project indicator for this reform. Add one in Masters.</p>}
@@ -181,14 +197,14 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
         <section>
           <div className="rf-toolbar">
             <div className="rf-sec-h"><h3>All reforms</h3><span className="muted small">Select a reform to see its indicators</span></div>
-            <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform or indicator" /></label>
+            <label className="rf-search"><Icon name="search" size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a reform, indicator or check" /></label>
           </div>
           <div className="rf-grid">
             {data.reforms.filter(matches).map((r) => {
               const m = r.indicators.filter(needsMe).length;
               const st = standing(r, m);
               const pr = progress(r);
-              const wc = workCodes(r).length;
+              const wc = workCodes(r).length, h = held(r);
               return (
                 <button key={r.code} className={`rf-card t-${st.tone}`} onClick={() => setPick(r.code)}>
                   <div className="rf-card-top"><span className="rf-badge">{r.code}</span><span className={`rf-state ${st.tone}`}>{st.label}</span></div>
@@ -197,8 +213,8 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
                     <Ring v={pr.v} tone={st.tone} />
                   </div>
                   <div className="rf-card-foot">
-                    <span><b>{r.indicators.length}</b> project</span>
-                    <span><b>{wc}</b> work</span>
+                    {h.checks ? <span><b>{h.n}</b> {h.n === 1 ? 'indicator' : 'indicators'} · <b>{h.checks}</b> checks</span>
+                      : <><span><b>{r.indicators.length}</b> project</span><span><b>{wc}</b> work</span></>}
                     <span className="grow muted small rf-card-pr">{pr.label}</span>
                     <span className="rf-go" aria-hidden>›</span>
                   </div>

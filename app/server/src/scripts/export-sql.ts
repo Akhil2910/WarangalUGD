@@ -49,7 +49,9 @@ await w('BEGIN;');
 await w('CREATE EXTENSION IF NOT EXISTS pgcrypto;');
 await w(`CREATE TABLE IF NOT EXISTS schema_migrations (id integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now());`);
 await w('\n-- ---------- tables (the migrations, in order) ----------');
-for (const m of readdirSync(MIGRATIONS).filter((x) => /^\d{3}_.+\.sql$/.test(x)).sort()) {
+// only the changes this database already has: during an update the new code is here before its changes are applied
+const applied = new Set((await db.query<{ id: number }>('SELECT id FROM schema_migrations')).map((r) => Number(r.id)));
+for (const m of readdirSync(MIGRATIONS).filter((x) => /^\d{3}_.+\.sql$/.test(x) && applied.has(Number(x.slice(0, 3)))).sort()) {
   await w(`\n-- ${m}`);
   await w(readFileSync(path.join(MIGRATIONS, m), 'utf8'));
 }

@@ -10,9 +10,9 @@ import { Icon } from '../ui.tsx';
 import { ChangeOver } from './Parts.tsx';
 import { fmtDate } from './util.tsx';
 
-type Draft = DraftIndicator & { parts: IndicatorPart[] };
-const live = (d: Draft) => d.parts.filter((p) => p.active);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export type Draft = DraftIndicator & { parts: IndicatorPart[] };
+export const live = (d: Draft) => d.parts.filter((p) => p.active);
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** When a part is asked, in words; empty when it is in every report. */
@@ -34,6 +34,33 @@ function PartsTable({ parts, cycle, onEdit }: { parts: IndicatorPart[]; cycle: W
         ))}
       </tbody>
     </table></div>
+  );
+}
+
+/** Every indicator of a reform in the combined list, each opening to the checks inside it. Reading only; Masters changes them. */
+export function ReformChecks({ list, on, onMasters }: { list: Draft[]; on: boolean; onMasters: () => void }) {
+  if (!list.length) return null;
+  const n = list.reduce((a, d) => a + live(d).length, 0);
+  return (
+    <div className="rf-dsec">
+      <div className="rf-sec-h"><h4>All indicators and checks</h4><span className="muted small">{plural(list.length, 'indicator')} · {plural(n, 'check')} · select one to see its checks</span></div>
+      {!on && <p className="rf-lnote">This is the combined list. Until its start date is set in <button className="link" onClick={onMasters}>Masters</button>, reports are still made under the earlier codes shown in the sections below.</p>}
+      {list.map((d) => {
+        const parts = live(d), tc = parts.filter((p) => p.to_confirm).length;
+        return (
+          <details key={d.code} className="rf-chk">
+            <summary>
+              <span className="rf-icode">{d.code}</span>
+              <span className="rf-iwhat"><span className="rf-iname">{d.name}</span>
+                <span className="muted small">{d.grp === 'W' ? 'Work indicator' : 'Project indicator'}{d.period && ` · ${d.period}`}{d.earlier.length > 0 && ` · earlier ${d.earlier.join(', ')}`}</span></span>
+              <span className="rf-chk-n"><b>{parts.length}</b> {parts.length === 1 ? 'check' : 'checks'}{tc > 0 && <span className="ms-chip warn">{tc} to confirm</span>}</span>
+            </summary>
+            {d.rule && <div className="rf-rule"><span>Pass rule</span><p>{d.rule}</p></div>}
+            <PartsTable parts={parts} cycle={d.cycle} />
+          </details>
+        );
+      })}
+    </div>
   );
 }
 
