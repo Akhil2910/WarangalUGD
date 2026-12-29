@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { GRIEVANCE_CATEGORIES, GRIEVANCE_STATUS, indiaDate, ISSUE_KINDS, ISSUE_STATUS, SEVERITY_COLOR, STAGES, type WorkStatus } from 'shared';
+import { OFFICE_CATEGORIES, GRIEVANCE_STATUS, indiaDate, ISSUE_KINDS, ISSUE_STATUS, SEVERITY_COLOR, STAGES, type WorkStatus } from 'shared';
 import { LATE } from './issues.ts';
 import type { Db } from './db.ts';
 import { projectState } from './project.ts';
@@ -51,7 +51,7 @@ export function registerDashboard(app: FastifyInstance, db: Db) {
        LEFT JOIN stretches s ON s.code = i.stretch_code WHERE i.ulb_id = ${U()} AND NOT coalesce(s.hidden, false) AND i.voided_at IS NULL`, [today]))
       .map((i) => ({ ...i, sewer: i.stretch_code ? wardOf.get(i.stretch_code)?.sewer ?? '' : '' })).filter(inArea);
     const griev = (await q<{ number: string; category: string; status: string; ward: number | null; admin_zone: string; stretch_code: string | null; created_at: unknown; resolved_at: unknown; due_date: unknown }>(
-      `SELECT number, category, status, ward, admin_zone, stretch_code, created_at, resolved_at, due_date FROM grievances WHERE ulb_id = ${U()}`))
+      `SELECT number, category, status, ward, admin_zone, stretch_code, created_at, resolved_at, due_date FROM grievances WHERE NOT restricted AND ulb_id = ${U()}`))
       .map((g) => ({ ...g, sewer: g.stretch_code ? wardOf.get(g.stretch_code)?.sewer ?? '' : '' })).filter(inArea);
     const isOpenI = (i: { status: string }) => i.status !== 'resolved';
     const isOpenG = (g: { status: string }) => g.status === 'new' || g.status === 'assigned';
@@ -92,7 +92,7 @@ export function registerDashboard(app: FastifyInstance, db: Db) {
         grievances: {
           total: gs.length, open: gs.filter(isOpenG).length, overdue: gs.filter((g) => isOpenG(g) && overdue(g)).length, resolved: gs.filter((g) => g.status === 'resolved').length,
           on_time_pct: resolvedG.length ? Math.round((resolvedG.filter((g) => String(iso(g.resolved_at)).slice(0, 10) <= String(iso(g.due_date)).slice(0, 10)).length / resolvedG.length) * 100) : null,
-          by_category: GRIEVANCE_CATEGORIES.map((c) => ({ category: c.key, label: c.en, open: gs.filter((g) => g.category === c.key && isOpenG(g)).length, total: gs.filter((g) => g.category === c.key).length })).filter((c) => c.total),
+          by_category: OFFICE_CATEGORIES.map((c) => ({ category: c.key, label: c.en, open: gs.filter((g) => g.category === c.key && isOpenG(g)).length, total: gs.filter((g) => g.category === c.key).length })).filter((c) => c.total),
           by_status: GRIEVANCE_STATUS.map((st) => ({ key: st.key, label: st.en, color: st.color, n: gs.filter((g) => g.status === st.key).length })),
         },
       };

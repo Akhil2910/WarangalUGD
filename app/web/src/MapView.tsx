@@ -163,9 +163,10 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   /** The work front or ward clearance to open on Before digging (from My tasks or a stretch). */
   const [frontFocus, setFrontFocus] = useState<(FrontFocus & { n: number }) | null>(null);
   const [verifyFocus, setVerifyFocus] = useState<VerifyFocus | null>(null);
-  useEffect(() => { if (tab !== 'masters') setMastersStart(''); if (tab !== 'timed') setTimedView(''); if (tab !== 'verify') setVerifyFocus(null); }, [tab]);
+  useEffect(() => { if (tab !== 'masters') setMastersStart(''); if (tab !== 'timed') setTimedView(''); if (tab !== 'verify') setVerifyFocus(null); if (tab !== 'office') setOfficeFocus(null); if (tab !== 'grievances') setGrievanceFocus(null); }, [tab]);
 
   const openStretchWork = (c: string) => { setOpenWork(true); setOpenCode(c); };
+  const [grievanceFocus, setGrievanceFocus] = useState<{ number?: string; confirm?: boolean } | null>(null);
   const [officeFocus, setOfficeFocus] = useState<OfficeFocus | null>(null);
   const goWork = (f: WorkFilter) => { setWorkFocus({ ...f }); setTab('wreports'); };
   const [actionFocus, setActionFocus] = useState<ActionFilter | null>(null);
@@ -650,7 +651,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'stretch_compliance') { setCompLevel('stretches'); setTab('compliance'); }
     else if (t.link.type === 'timeline') { setProjFocus(Number(t.link.id)); setTab('project'); }
     else if (t.link.type === 'daily') { setDailyView(t.link.view ?? 'verify'); setTab('daily'); }
-    else if (t.link.type === 'grievance') setTab('grievances');
+    else if (t.link.type === 'grievance') { setGrievanceFocus({ number: t.link.number, confirm: t.link.confirm === '1' }); setTab('grievances'); }
     else if (t.link.type === 'materials') { setMatView(t.link.view ?? ''); setTab('materials'); }
     else if (t.link.type === 'mrecon') setTab('mrecon');
     else if (t.link.type === 'reform') { setReformFocus({ code: t.link.code, period: t.link.period }); setTab('reforms'); }
@@ -858,7 +859,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
         )}
         {marking?.form && <UtilityForm layer={marking.layer} onSave={saveUtility} onCancel={() => setMarking(null)} />}
         {tab === 'dashboard' && meta && <DashboardPage zones={meta.admin_zones} onOpenStretch={setOpenCode} onOpenStretchWork={openStretchWork} onOpenWork={goWork} />}
-        {tab === 'grievances' && meta && <GrievancesPage zones={meta.admin_zones} onOpenStretch={setOpenCode} onGoTo={(lon, lat) => goToPoint(lon, lat, 19)} refreshKey={refreshKey} onChanged={changed} />}
+        {tab === 'grievances' && meta && <GrievancesPage focus={grievanceFocus} role={user.role} zones={meta.admin_zones} onOpenStretch={setOpenCode} onGoTo={(lon, lat) => goToPoint(lon, lat, 19)} refreshKey={refreshKey} onChanged={changed} />}
         {tab === 'admin' && isAdmin && <AdminPage me={user} />}
         {tab === 'utilities' && (
           <UtilitiesPage canImport={allowed('utility.import')} canMark={allowed('utility.mark')} refreshKey={refreshKey}

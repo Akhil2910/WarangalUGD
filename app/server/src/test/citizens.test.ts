@@ -82,7 +82,7 @@ await check('public page: work stretch summary without signing in; bad token ref
   assert.equal((await pub.get('/api/grievances')).statusCode, 401);
   assert.equal((await pub.get(`/api/stretches/${CODE}`)).statusCode, 401);
 });
-await check('citizen submits: checks on mobile, consent, description; gets a number; goes to the AEE with a 3-day deadline', async () => {
+await check('citizen submits: checks on mobile, consent, description; gets a number; goes to the AEE an open trench is urgent, due the next day', async () => {
   const photo = (await pub.post('/api/public/photos', { token: TOKEN, name: 'p.jpg', mime: 'image/jpeg', data: JPEG })).json().id;
   const base = { token: TOKEN, category: 'open_trench', description: 'Trench open near the school with no barricade', name: 'Ravi Kumar', mobile: '+91 98765 43210', consent: true, language: 'te', photos: [photo] };
   assert.equal((await pub.post('/api/public/grievances', { ...base, mobile: '12345' })).statusCode, 400);
@@ -98,7 +98,7 @@ await check('citizen submits: checks on mobile, consent, description; gets a num
   assert.equal(d.grievance.mobile, '9876543210');
   assert.equal(d.grievance.stretch_code, CODE);
   const days = (new Date(d.grievance.due_date).getTime() - new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })).getTime()) / 86400000;
-  assert.equal(days, 3);
+  assert.equal(days, 1);
   assert.equal((await insp.get(`/api/grievances/${G}`)).json().grievance.mobile, '98xxxxxx10'); // masked below AEE
 });
 await check('citizen checks the status with number + mobile only', async () => {

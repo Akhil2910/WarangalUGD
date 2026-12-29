@@ -15,6 +15,15 @@ export const GRIEVANCE_CATEGORIES = [
   { key: 'work_quality', en: 'Poor quality of work', te: 'పని నాణ్యత సరిగా లేదు' },
   { key: 'other', en: 'Other', te: 'ఇతర' },
 ] as const;
+/** Complaints entered by the PIU have these as well. Harassment is restricted: see shared/incidents.ts for who may open it. */
+export const OFFICE_CATEGORIES: readonly { key: string; en: string }[] = [...GRIEVANCE_CATEGORIES, { key: 'access', en: 'Way to a home or shop blocked' }, { key: 'open_manhole', en: 'Open manhole' }, { key: 'harassment', en: 'Harassment (restricted)' }];
+export const categoryLabel = (k: string) => OFFICE_CATEGORIES.find((c) => c.key === k)?.en ?? k;
+/** Due the next day (Draft 11: sewage overflow, open manhole, access blocked within 24 h). Citizens have no "open manhole" to choose, so an open trench or safety risk counts too. */
+export const URGENT_CATEGORIES: readonly string[] = ['sewage_overflow', 'open_trench', 'open_manhole', 'access'];
+export const CHANNELS = { qr: 'QR board', phone: 'Phone', walk_in: 'In person', letter: 'Letter', portal: 'Portal', app: 'App' } as const;
+export type Channel = keyof typeof CHANNELS;
+/** After this many failed attempts to reach the complainant, the complaint is closed with a note. */
+export const CONFIRM_TRIES = 3;
 export type GrievanceCategory = (typeof GRIEVANCE_CATEGORIES)[number]['key'];
 
 export const GRIEVANCE_STATUS = [

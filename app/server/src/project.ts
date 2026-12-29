@@ -5,6 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  categoryLabel,
   DEFAULT_PROJECT_ITEMS, FREQUENCIES, indiaDate, isAsked, isDone, PHASES, periodsFor, PROJECT_CATEGORIES, PROJECT_EVIDENCE, PROJECT_STATUS,
   PROJECT_SUBMIT_ROLES, PROJECT_VERIFY_ROLES, projectStatus, ROLE_RANK, type Phase, type ProjectItem, type ProjectStatus,
 } from 'shared';
@@ -18,6 +19,7 @@ import { materialTasks } from './materials.ts';
 import { reformTasks } from './reforms.ts';
 import { workTasks } from './workind.ts';
 import { officeTasks } from './office.ts';
+import { complaintTasks } from './grievances.ts';
 import { timedTasks } from './timed.ts';
 import { frontTasks } from './fronts.ts';
 import { actionTasks } from './actions.ts';
@@ -304,8 +306,9 @@ export function registerProject(app: FastifyInstance, db: Db) {
     tasks.push(...(await safetyTasks(q, u)));
     tasks.push(...(await incidentTasks(q, u)));
     const gr = await q<{ number: string; category: string; due_date: unknown }>(
-      `SELECT number, category, due_date FROM grievances WHERE assignee = $1 AND ulb_id = ${U()} AND status IN ('new', 'assigned') ORDER BY due_date LIMIT 20`, [u.id]).catch(() => []);
-    for (const g of gr) tasks.push({ kind: 'grievance', tone: dateText(g.due_date) && dateText(g.due_date)! < st.today ? 'bad' : 'due', title: `Citizen grievance ${g.number}`, detail: g.category.replace(/_/g, ' '), due: dateText(g.due_date), link: { type: 'grievance', number: g.number } });
+      `SELECT number, category, due_date FROM grievances WHERE assignee = $1 AND ulb_id = ${U()} AND NOT restricted AND status IN ('new', 'assigned') ORDER BY due_date LIMIT 20`, [u.id]).catch(() => []);
+    for (const g of gr) tasks.push({ kind: 'grievance', tone: dateText(g.due_date) && dateText(g.due_date)! < st.today ? 'bad' : 'due', title: `Citizen grievance ${g.number}`, detail: categoryLabel(g.category), due: dateText(g.due_date), link: { type: 'grievance', number: g.number } });
+    tasks.push(...(await complaintTasks(q, u)));
     const rank = { bad: 0, wait: 1, due: 2 } as const;
     tasks.push(...(await scheduleTasks(q, u)));
     tasks.push(...(await dailyTasks(q, u)));

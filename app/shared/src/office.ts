@@ -1,5 +1,6 @@
 /**
- * Office records kept before works start (Draft 11 forms D-10, D-13, D-07, D-19, D-15): the fields of each record and one
+ * Office records: before works start (Draft 11 forms D-10, D-13, D-07, D-19, D-15) and every month during works (D-04, D-05, D-02,
+ * F-21, F-22): the fields of each record and one
  * check of what is still missing, used by the server (to refuse) and by the form (to show). Nothing here calculates an indicator.
  */
 import { addDays } from './issues.ts';
@@ -7,16 +8,19 @@ import { periodRange } from './reforms.ts';
 
 export interface OfficeFile { id: string; name: string; kind: 'photo' | 'document' }
 export type OfficeData = Record<string, unknown>;
-export type OfficeTab = 'recommendations' | 'environment' | 'piu' | 'design' | 'om';
-export const OFFICE_TABS: { key: OfficeTab; label: string; hint: string; form: string }[] = [
+export type OfficeTab = 'workers' | 'contractor' | 'recommendations' | 'environment' | 'piu' | 'design' | 'om';
+export const OFFICE_TABS: { key: OfficeTab; label: string; hint: string; form: string; monthly?: true }[] = [
   { key: 'recommendations', label: 'Consultations and recommendations', hint: 'Who was consulted, what they recommended, and what was decided on each recommendation.', form: 'D-10' },
   { key: 'environment', label: 'Environment', hint: 'Consents with their expiry dates, the sensitive places near each package, and the laboratory results.', form: 'D-13' },
   { key: 'piu', label: 'PIU: staff, training, manual', hint: 'Posts filled each quarter, training held, and the PIU operations manual.', form: 'D-07' },
   { key: 'design', label: 'Design check', hint: 'Checked once against the final DPR, before it goes to KfW.', form: 'D-19' },
   { key: 'om', label: 'O&M checklist', hint: 'The O&M concept now; readiness at handover and the 12-month review after commissioning.', form: 'D-15' },
+  { key: 'workers', label: 'Workers, each month', hint: 'The contractor’s welfare return, the PIU’s own labour check, and what workers complained about.', form: 'D-04, D-05, D-02', monthly: true },
+  { key: 'contractor', label: 'Contractor’s monthly reports', hint: 'The two monthly reports of the contractor, compared with the registers in this system.', form: 'F-21, F-22', monthly: true },
 ];
 
-export type OfficeKind = 'consultation' | 'nts' | 'recommendation' | 'consent' | 'screening' | 'sample' | 'staff' | 'gaps' | 'training' | 'manual' | 'manual_review' | 'design' | 'om_concept' | 'om_handover' | 'om_review';
+export type OfficeKind = 'consultation' | 'nts' | 'recommendation' | 'consent' | 'screening' | 'sample' | 'staff' | 'gaps' | 'training' | 'manual' | 'manual_review' | 'design' | 'om_concept' | 'om_handover' | 'om_review'
+  | 'welfare' | 'interview' | 'labour_terms' | 'camp' | 'worker_grievance' | 'eshs_report' | 'grievance_report';
 export type OfficeStatus = 'saved' | 'draft' | 'submitted' | 'returned' | 'approved' | 'superseded' | 'closed' | 'removed';
 export const OFFICE_STATUS: Record<OfficeStatus, { label: string; tone: 'ok' | 'bad' | 'wait' | 'due' | 'none' }> = {
   saved: { label: 'Recorded', tone: 'none' }, draft: { label: 'Draft', tone: 'due' }, submitted: { label: 'Waiting for approval', tone: 'wait' }, returned: { label: 'Returned', tone: 'bad' },
@@ -26,7 +30,7 @@ export const OFFICE_STATUS: Record<OfficeStatus, { label: string; tone: 'ok' | '
 type Opt = readonly [string, string];
 export interface OfficeField {
   key: string; label: string;
-  type: 'text' | 'area' | 'date' | 'number' | 'choice' | 'multi' | 'yesno' | 'file' | 'photos' | 'rows' | 'package' | 'quarter' | 'consultation' | 'consent';
+  type: 'text' | 'area' | 'date' | 'number' | 'choice' | 'multi' | 'yesno' | 'file' | 'photos' | 'rows' | 'package' | 'quarter' | 'month' | 'consultation' | 'consent';
   options?: readonly Opt[]; hint?: string; section?: string;
   need?: boolean | ((d: OfficeData) => boolean);
   /** asked only when true */
@@ -48,7 +52,9 @@ export interface OfficeForm {
   /** sent to the approver; an approved one is changed only by a new version */
   approval?: boolean;
   /** only one record (or one for each value of this field) */
-  single?: true | string;
+  single?: true | string | string[];
+  /** answers given in private, or not meant for the contractor: shown only to those who record, check or approve */
+  closed?: boolean;
 }
 
 const s = (d: OfficeData, k: string) => (typeof d[k] === 'string' ? (d[k] as string).trim() : '');
@@ -83,6 +89,74 @@ const obtained = (d: OfficeData) => s(d, 'stage') === 'obtained';
 const ownPaper = (d: OfficeData) => obtained(d) && d.use_item !== true;
 const adopted = is('decision', 'adopted', 'partly');
 const exceeds = (d: OfficeData) => withinLimit(d) === false;
+
+// ---------- every month during works ----------
+export const OFFICE_YNA: readonly Opt[] = [['yes', 'Yes'], ['no', 'No'], ['na', 'Not applicable']];
+export const INTERVIEWS = 10;
+/** The month's forms are due by this day of the next month. Draft 11: welfare and grievance reports by the 5th, the PIU's own returns by the 7th. */
+export const MONTHLY: { kind: OfficeKind; label: string; day: number }[] = [
+  { kind: 'welfare', label: 'Worker welfare return', day: 5 }, { kind: 'interview', label: 'Worker interviews', day: 7 }, { kind: 'labour_terms', label: 'Labour terms', day: 7 }, { kind: 'camp', label: 'Labour camps', day: 7 },
+  { kind: 'eshs_report', label: 'ESHS and GEDSI report', day: 7 }, { kind: 'grievance_report', label: 'Grievance report', day: 5 },
+];
+export const WELFARE_CHECKS: readonly Opt[] = [['numbers', 'Worker numbers'], ['induction', 'Inductions and IDs'], ['water', 'Drinking water'], ['shade', 'Shade'], ['creche', 'Crèche'], ['toilets', 'Toilets and first aid'], ['ages', 'Ages']];
+export const CAMP_CHECKS: readonly Opt[] = [['space', 'Enough space'], ['ventilation', 'Ventilation'], ['lighting', 'Lighting'], ['cooking', 'Cooking area'], ['waste', 'Waste disposal'], ['water', 'Clean, safe drinking water'], ['toilets', 'Toilets and bathing, separate and lockable for women'], ['first_aid', 'First aid'], ['fire', 'Fire safety']];
+const MONTH: OfficeField = { key: 'month', label: 'Month', type: 'month', need: true };
+const PACKAGE: OfficeField = { key: 'package', label: 'Package', type: 'package' };
+const count = (key: string, label: string, hint?: string): OfficeField => ({ key, label, type: 'number', whole: true, need: true, hint });
+const isChecked = (d: OfficeData) => !!s(d, 'checked_on');
+const nearCamp = (d: OfficeData) => [d.homes_m, d.water_m].some((x) => n(x) !== null && Number(x) < 500);
+/** What a record shows that must be followed up. Empty: nothing. */
+export function officeFindings(kind: OfficeKind, d: OfficeData): string[] {
+  const no = (k: string, t: string) => (d[k] === false || d[k] === 'no' ? [t] : []), yes = (k: string, t: string) => (d[k] === true ? [t] : []);
+  switch (kind) {
+    case 'welfare': return [...no('water', 'No safe drinking water at every site'), ...no('shade', 'No shaded rest area at every front'), ...no('creche', 'No crèche'), ...no('toilets', 'Toilets missing'), ...no('first_aid', 'First aid missing'), ...no('ages_checked', 'Ages not checked'),
+      ...(n(d.unskilled) && 2 * Number(d.local ?? 0) < Number(d.unskilled) ? ['Fewer than half are local workers (SS-61)'] : []), ...WELFARE_CHECKS.flatMap(([k, l]) => no(`chk_${k}`, `${l}: not as reported`))];
+    case 'interview': return [...no('adult', 'Under 18'), ...yes('documents_held', 'Documents held'), ...yes('debt_bound', 'Debt to work off'), ...yes('fee_paid', 'Paid for the job'), ...no('wages_on_time', 'Not paid on time'), ...no('min_wage', 'Below the minimum wage'), ...no('equal_pay', 'Not the same pay for the same work')];
+    case 'labour_terms': return [...no('licence', 'No valid labour licence'), ...no('code_signed', 'Code of conduct not signed by every worker'), ...no('posh_ic', 'No POSH Internal Committee')];
+    case 'camp': return [...(nearCamp(d) ? no('nearer_ok', 'Nearer than 500 m without GWMC’s approval') : []), ...CAMP_CHECKS.flatMap(([k, l]) => no(k, `${l}: No`)), ...no('creche', 'No crèche'), ...(s(d, 'result') === 'fail' ? ['Camp failed'] : [])];
+    default: return [];
+  }
+}
+/** Child or forced labour: also reported as a serious incident. */
+export const needsIncident = (kind: OfficeKind, d: OfficeData) => kind === 'interview' && (d.adult === false || d.documents_held === true || d.debt_bound === true);
+/** Findings not put right yet. */
+export const openFindings = (kind: OfficeKind, d: OfficeData) => officeFindings(kind, d).length > 0 && !s(d, 'corrected_on');
+const follow = (kind: OfficeKind): OfficeField[] => {
+  const found = (d: OfficeData) => officeFindings(kind, d).length > 0;
+  return [
+    { key: 'follow_up', label: 'What the contractor was asked to do', type: 'area', need: true, section: 'Follow-up', show: found },
+    ...(kind === 'interview' ? [{ key: 'incident', label: 'Number of the serious incident', type: 'text', show: (d: OfficeData) => needsIncident(kind, d), hint: 'Report it under Incidents as child or forced labour, then enter its number (INC-…). Do not write the worker’s name there.' } as OfficeField] : []),
+    { key: 'corrected_on', label: 'Put right on', type: 'date', past: true, show: found, hint: 'Leave empty until it is put right.' },
+  ];
+};
+const checkedAgainst: OfficeField[] = [
+  { key: 'checked_on', label: 'Checked against the registers on', type: 'date', past: true, section: 'Check by the PIU', hint: 'Save the report first: the app then shows its figures beside those of the registers.' },
+  { key: 'outcome', label: 'What the check showed', type: 'choice', options: [['none', 'No difference'], ['settled', 'Differences, settled'], ['open', 'Differences, still to settle']], need: true, show: isChecked },
+  { key: 'differences', label: 'Differences, and how they were settled', type: 'area', need: true, show: (d) => isChecked(d) && ['settled', 'open'].includes(s(d, 'outcome')) },
+];
+/** What there is only one of: '' for a kind with a single record. */
+export const officeKey = (kind: OfficeKind, d: OfficeData): string => { const k = OFFICE_FORMS[kind].single; return typeof k === 'string' ? s(d, k) : Array.isArray(k) ? k.map((x) => s(d, x)).join('|') : ''; };
+/** The month a monthly record belongs to. */
+export const officeMonth = (d: OfficeData) => s(d, 'month') || s(d, 'on').slice(0, 7);
+export const nextMonth = (m: string) => { const y = Number(m.slice(0, 4)), x = Number(m.slice(5, 7)); return x === 12 ? `${y + 1}-01` : `${y}-${String(x + 1).padStart(2, '0')}`; };
+/** Months from the first to the last, newest first, at most so many. */
+export function monthsBack(first: string, last: string, max: number): string[] {
+  const out: string[] = [];
+  for (let m = first; m <= last && out.length < 600; m = nextMonth(m)) out.push(m);
+  return out.reverse().slice(0, max);
+}
+export const formDue = (month: string, day: number) => `${nextMonth(month)}-${String(day).padStart(2, '0')}`;
+export type MonthState = 'filled' | 'open' | 'due' | 'late' | 'none';
+export const MONTH_STATE: Record<MonthState, { label: string; tone: 'ok' | 'bad' | 'due' | 'none' }> = { filled: { label: 'Filled', tone: 'ok' }, open: { label: 'This month', tone: 'none' }, due: { label: 'Due', tone: 'due' }, late: { label: 'Late', tone: 'bad' }, none: { label: 'No camp', tone: 'none' } };
+export const monthState = (month: string, day: number, today: string): MonthState => (today.slice(0, 7) <= month ? 'open' : today <= formDue(month, day) ? 'due' : 'late');
+export const GRIEVANCE_DAYS = 1, ESCALATE_DAYS = 15;
+/** Where a worker's grievance stands. */
+export function workerGrievance(d: OfficeData, today: string): 'closed' | 'escalate' | 'late' | 'passed' | 'open' {
+  if (s(d, 'closed_on')) return 'closed';
+  if (today > addDays(s(d, 'received_on'), ESCALATE_DAYS)) return s(d, 'escalated_on') ? 'passed' : 'escalate';
+  return today > addDays(s(d, 'received_on'), GRIEVANCE_DAYS) ? 'late' : 'open';
+}
+
 const part = (key: string, label: string, section: string): OfficeField[] => [
   { key: `${key}_ok`, label, type: 'yesno', need: true, yes: true, section }, { key: `${key}_ref`, label: 'Where it is written (section, page or document)', type: 'text', need: true },
 ];
@@ -195,6 +269,57 @@ export const OFFICE_FORMS: Record<OfficeKind, OfficeForm> = {
     ...CONCEPT_ELEMENTS.flatMap(([k, l]): OfficeField[] => [{ key: `${k}_in`, label: l, type: 'choice', options: [['yes', 'In practice'], ['partly', 'Partly'], ['no', 'Not in practice']], need: true }, { key: `${k}_ev`, label: 'What shows it', type: 'text', need: true }]),
     { key: 'evidence', label: 'Review report', type: 'file', need: true },
   ] },
+  welfare: { tab: 'workers', label: 'Worker welfare return', one: 'welfare return', single: ['month', 'package'], help: 'One for each package and month, from the contractor’s Safety Officer, by the 5th. The PIU then checks each item.', fields: [
+    MONTH, PACKAGE,
+    count('workers', 'Workers on site'), count('women', 'Of whom women'), count('unskilled', 'Unskilled and semi-skilled workers'), count('local', 'Of whom from nearby communities', 'At least half (SS-61).'),
+    count('inducted', 'New workers inducted'), count('ids_issued', 'IDs issued'),
+    { key: 'water', label: 'Clean, safe drinking water at every site and camp?', type: 'yesno', need: true, section: 'Facilities' }, { key: 'water_test_on', label: 'Latest water test on', type: 'date', need: true, past: true }, { key: 'water_test', label: 'Test report', type: 'file', need: true },
+    { key: 'shade', label: 'Cool, shaded rest area at every active front?', type: 'choice', options: OFFICE_YNA, need: true, hint: 'In summer.' }, { key: 'shade_photos', label: 'Photos of the rest areas', type: 'photos', need: true, personal: true, show: is('shade', 'yes') },
+    count('children', 'Workers’ children at or near the camp'), { key: 'creche', label: 'Supervised crèche for them?', type: 'choice', options: OFFICE_YNA, need: true }, { key: 'creche_photos', label: 'Photos of the crèche', type: 'photos', need: true, personal: true, show: is('creche', 'yes') },
+    { key: 'toilets', label: 'Toilets at each site, separate for women?', type: 'yesno', need: true }, { key: 'first_aid', label: 'First aid at each site?', type: 'yesno', need: true },
+    { key: 'ages_checked', label: 'Ages checked: nobody under 18?', type: 'yesno', need: true },
+    { key: 'checked_on', label: 'Checked by the PIU on', type: 'date', past: true, section: 'PIU check of each item', hint: 'Leave empty until it is checked.' },
+    ...WELFARE_CHECKS.flatMap(([k, l]): OfficeField[] => [{ key: `chk_${k}`, label: `${l}: found as reported?`, type: 'yesno', need: true, show: isChecked }, { key: `chk_${k}_note`, label: `Remark on ${l.toLowerCase()}`, type: 'text', need: true, show: (d) => isChecked(d) && d[`chk_${k}`] === false }]),
+    ...follow('welfare'),
+  ] },
+  interview: { tab: 'workers', label: 'Worker interviews', one: 'interview', closed: true, help: `${INTERVIEWS} each month for each package. Ask in private, away from the contractor.`, fields: [
+    PACKAGE, { key: 'on', label: 'Date', type: 'date', need: true, past: true }, { key: 'worker_ref', label: 'Worker reference', type: 'text', need: true, personal: true, hint: 'A number, not the name.' },
+    { key: 'gender', label: 'Gender', type: 'choice', options: [['woman', 'Woman'], ['man', 'Man'], ['other', 'Other']], need: true }, { key: 'adult', label: '18 or over?', type: 'yesno', need: true }, { key: 'has_id', label: 'Has an ID?', type: 'yesno', need: true },
+    { key: 'inducted', label: 'Had an induction?', type: 'yesno', need: true }, { key: 'ppe', label: 'Was given PPE?', type: 'yesno', need: true }, { key: 'knows_grm', label: 'Knows the grievance number?', type: 'yesno', need: true },
+    { key: 'water', label: 'Drinking water', type: 'choice', options: OFFICE_YNA, need: true, section: 'Facilities' }, { key: 'shade', label: 'Shade at work', type: 'choice', options: OFFICE_YNA, need: true }, { key: 'creche', label: 'Childcare (if children)', type: 'choice', options: OFFICE_YNA, need: true },
+    { key: 'camp_ok', label: 'Living conditions in the camp are good', type: 'choice', options: OFFICE_YNA, need: true },
+    { key: 'fee_paid', label: 'Paid anyone for this job?', type: 'yesno', need: true, section: 'Asked in private' }, { key: 'documents_held', label: 'Does anyone hold the worker’s ID, passbook or ATM card?', type: 'yesno', need: true }, { key: 'debt_bound', label: 'Owes money that must be worked off?', type: 'yesno', need: true },
+    { key: 'wages_on_time', label: 'Paid on time?', type: 'yesno', need: true }, { key: 'min_wage', label: 'Paid at least the minimum wage?', type: 'yesno', need: true }, { key: 'equal_pay', label: 'Same pay as others doing the same work?', type: 'yesno', need: true },
+    { key: 'concerns', label: 'Concerns', type: 'area', need: true, hint: 'Write “None” if there are none. Harassment goes under Worker grievances, not here.' }, ...follow('interview'),
+  ] },
+  labour_terms: { tab: 'workers', label: 'Labour terms of each package', one: 'labour terms check', single: ['month', 'package'], closed: true, help: 'Checked once a month for each package.', fields: [
+    MONTH, PACKAGE, { key: 'checked_on', label: 'Checked on', type: 'date', need: true, past: true }, { key: 'licence', label: 'Is the labour licence valid?', type: 'yesno', need: true },
+    { key: 'code_signed', label: 'Has every worker signed the code of conduct?', type: 'yesno', need: true }, { key: 'posh_ic', label: 'Has the contractor formed its POSH Internal Committee?', type: 'yesno', need: true }, ...follow('labour_terms'),
+  ] },
+  camp: { tab: 'workers', label: 'Labour camp inspections', one: 'camp inspection', closed: true, help: 'Every labour camp, every month.', fields: [
+    PACKAGE, { key: 'camp', label: 'Camp', type: 'text', need: true, hint: 'Use the same name each month.' }, { key: 'on', label: 'Inspected on', type: 'date', need: true, past: true },
+    { key: 'homes_m', label: 'Distance to homes and sensitive places (m)', type: 'number', need: true, section: 'Siting' }, { key: 'water_m', label: 'Distance to water bodies (m)', type: 'number', need: true }, { key: 'noc', label: 'NOC of the landowner and the authority', type: 'file', need: true },
+    { key: 'nearer_ok', label: 'Has GWMC approved the nearer site in writing?', type: 'yesno', need: true, show: nearCamp, hint: 'It is nearer than 500 m (SS-50).' }, { key: 'nearer_file', label: 'GWMC’s written approval', type: 'file', need: true, show: (d) => nearCamp(d) && d.nearer_ok === true },
+    ...CAMP_CHECKS.map(([key, label], i): OfficeField => ({ key, label, type: 'yesno', need: true, ...(i ? {} : { section: 'Conditions' }) })), { key: 'creche', label: 'Crèche, if there are children', type: 'choice', options: OFFICE_YNA, need: true },
+    { key: 'photos', label: 'Photos', type: 'photos', need: true, personal: true }, { key: 'result', label: 'Result', type: 'choice', options: [['pass', 'Pass'], ['fail', 'Fail']], need: true }, { key: 'closed_camp', label: 'Has the camp closed since?', type: 'yesno', hint: 'Yes: it is no longer asked for each month.' }, ...follow('camp'),
+  ] },
+  worker_grievance: { tab: 'workers', label: 'Worker grievances', one: 'worker grievance', closed: true, help: 'From the box, by phone or in person. Resolved at once or within 1 day; still open after 15 days it goes to the GEDSI Nodal Officer, then the Commissioner (SS-21).', fields: [
+    PACKAGE, { key: 'received_on', label: 'Received on', type: 'date', need: true, past: true }, { key: 'channel', label: 'How it came', type: 'choice', options: [['box', 'Grievance box'], ['phone', 'Phone'], ['person', 'In person']], need: true },
+    { key: 'category', label: 'About', type: 'choice', options: [['living', 'Living conditions'], ['water', 'Drinking water'], ['safety', 'Safety'], ['facilities', 'Facilities'], ['harassment', 'Harassment (restricted)'], ['other', 'Other']], need: true, hint: 'Harassment is opened only by the PIU Officer and the PDMC, and goes to the POSH committee.' },
+    { key: 'worker_ref', label: 'Worker (may stay anonymous) (optional)', type: 'text', personal: true }, { key: 'details', label: 'What was raised', type: 'area', need: true, personal: true },
+    { key: 'posh_on', label: 'Passed to the POSH committee on', type: 'date', past: true, need: true, show: is('category', 'harassment') },
+    { key: 'escalated_on', label: 'Passed on after 15 days, on', type: 'date', past: true, section: 'What was done' }, { key: 'escalated_to', label: 'Passed to', type: 'choice', options: [['nodal', 'GEDSI Nodal Officer'], ['commissioner', 'Commissioner']], need: true, show: (d) => !!s(d, 'escalated_on') },
+    { key: 'closed_on', label: 'Resolved on', type: 'date', past: true, hint: 'Leave empty until it is resolved.' }, { key: 'action', label: 'Action taken', type: 'area', need: (d) => !!s(d, 'closed_on') }, { key: 'informed', label: 'Has the worker been told?', type: 'yesno', need: true, show: (d) => !!s(d, 'closed_on') },
+  ] },
+  eshs_report: { tab: 'contractor', label: 'ESHS and GEDSI compliance report', one: 'ESHS and GEDSI report', single: ['month', 'package'], help: 'One for each package and month, with the running bill (tender CM.12.4): a bill is complete only with this report.', fields: [
+    MONTH, PACKAGE, { key: 'report', label: 'Report in the Employer’s format', type: 'file', need: true, personal: true }, count('incidents', 'Incidents in the month'), count('serious', 'Of which serious'), count('workers', 'Workers'), count('women', 'Women'), count('local', 'Local workers'),
+    count('inductions', 'Inductions held'), count('trainings', 'Trainings held'), { key: 'monitoring', label: 'Was environmental monitoring done?', type: 'yesno', need: true }, { key: 'cesmp', label: 'C-ESMP measures: status', type: 'area', need: true }, ...checkedAgainst,
+  ] },
+  grievance_report: { tab: 'contractor', label: 'Grievance report', one: 'grievance report', single: ['month', 'package'], help: 'One for each package and month, by the 5th. Grievances of the public and of workers are counted separately.', fields: [
+    MONTH, PACKAGE, { ...count('pub_received', 'Received'), section: 'From the public' }, count('pub_resolved', 'Resolved'), count('pub_open', 'Open at the end of the month'),
+    { ...count('wrk_received', 'Received'), section: 'From workers' }, count('wrk_resolved', 'Resolved'), count('wrk_open', 'Open at the end of the month'),
+    { ...count('referred', 'Referred to the Grievance Redressal Committee'), section: 'Report' }, { key: 'report', label: 'Report', type: 'file', need: true, personal: true }, ...checkedAgainst,
+  ] },
 };
 export const OFFICE_KINDS = Object.keys(OFFICE_FORMS) as OfficeKind[];
 
@@ -228,6 +353,7 @@ function checkFields(fields: OfficeField[], d: OfficeData, today: string, where 
     const v = d[f.key], name = `${where}${f.label}`;
     if (empty(v)) { if (typeof f.need === 'function' ? f.need(d) : f.need) out.push(`${name}: not filled`); continue; }
     if (f.type === 'date' && f.past && String(v) > today) out.push(`${name}: the date cannot be in the future`);
+    if (f.type === 'month' && String(v) > today.slice(0, 7)) out.push(`${name}: this month has not started`);
     if (f.type === 'number' && !f.signed && (n(v) ?? 0) < 0) out.push(`${name}: cannot be below zero`);
     if (f.type === 'number' && f.whole && !Number.isInteger(v)) out.push(`${name}: give a whole number`);
     if (f.type === 'rows') (v as OfficeData[]).forEach((r, i) => out.push(...checkFields(f.cols!, r, today, `${f.label}, line ${i + 1}: `)));
@@ -249,6 +375,16 @@ export function officeMissing(kind: OfficeKind, d: OfficeData, today: string, re
     const posts = (Array.isArray(d.posts) ? d.posts : []) as OfficeData[];
     for (const p of posts) if ((n(p.filled) ?? 0) > (n(p.approved) ?? 0)) out.push(`${s(p, 'post') || 'A post'}: more filled than approved`);
   }
+  const above = (a: string, b: string, t: string) => { if (n(d[a]) !== null && n(d[b]) !== null && Number(d[a]) > Number(d[b])) out.push(t); };
+  if (kind === 'welfare') {
+    above('women', 'workers', 'Women: more than all the workers'); above('unskilled', 'workers', 'Unskilled and semi-skilled workers: more than all the workers'); above('local', 'unskilled', 'Workers from nearby communities: more than the unskilled and semi-skilled workers');
+    if (Number(d.children ?? 0) > 0 && s(d, 'creche') === 'na') out.push('Crèche: there are children, so answer Yes or No');
+  }
+  if (kind === 'eshs_report') { above('women', 'workers', 'Women: more than all the workers'); above('local', 'workers', 'Local workers: more than all the workers'); above('serious', 'incidents', 'Serious incidents: more than all the incidents'); }
+  if (kind === 'camp' && s(d, 'result') === 'pass' && officeFindings(kind, d).length) out.push('Result: it cannot pass while something is missing');
+  if (kind === 'interview' && needsIncident(kind, d) && s(d, 'corrected_on') && !s(d, 'incident')) out.push('Number of the serious incident: needed before it is put right');
+  for (const [a, b, t] of [['corrected_on', 'on', 'Put right on: cannot be before the check'], ['closed_on', 'received_on', 'Resolved on: cannot be before it was received'], ['escalated_on', 'received_on', 'Passed on: cannot be before it was received'], ['posh_on', 'received_on', 'Passed to the POSH committee: cannot be before it was received']] as const)
+    if (kind !== 'sample' && s(d, a) && s(d, b) && s(d, a) < s(d, b)) out.push(t);
   if (form.approval) out.push(...mustBeYes(form.fields, d));
   const rs = recState(kind, recs);
   if (rs && !rs.total) out.push('Recommendations: none of this phase is in the register yet');
@@ -289,6 +425,8 @@ export function consentState(d: OfficeData, status: OfficeStatus, today: string,
   return { state: !until ? 'valid' : until < today ? 'expired' : until <= addDays(today, CONSENT_WARN_DAYS) ? 'expiring' : 'valid', until };
 }
 
+/** 2026-12 → Dec 2026 */
+export const monthLabel = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function quarterLabel(key: string): string {
   const r = periodRange(key);
@@ -300,4 +438,4 @@ export function quartersAround(today: string, back: number, ahead: number): stri
   return Array.from({ length: back + ahead + 1 }, (_, i) => at - back + i).map((t) => `${Math.floor(t / 4)}-Q${(t % 4) + 1}`);
 }
 /** Which Draft 11 indicators read each tab. */
-export const OFFICE_FOR: Record<string, OfficeTab> = { 'P-01': 'design', 'P-02': 'recommendations', 'P-03': 'om', 'P-04': 'piu', 'P-05': 'environment' };
+export const OFFICE_FOR: Record<string, OfficeTab> = { 'P-01': 'design', 'P-02': 'recommendations', 'P-03': 'om', 'P-04': 'piu', 'P-05': 'environment', 'W-04': 'workers' };

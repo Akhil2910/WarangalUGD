@@ -2007,6 +2007,8 @@ button.sn-h { cursor: pointer; padding: 7px 10px; border-radius: 8px; opacity: 1
 .fr-strip.due { background: #fffbeb; border-color: #f5dfa8; border-left-color: #d97706; }
 @media (max-width: 560px) { .fr-dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; } .fr-block, .fr-sec { padding: 10px 12px; } .fr-steps { gap: 8px 16px; } }
 /* office records */
+.of-cell { display: grid; gap: 3px; justify-items: start; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; font: inherit; text-align: left; border-radius: 8px; } button.of-cell { cursor: pointer; } button.of-cell:hover { background: #f1f3fb; } .of-cell small { color: #64748b; font-size: 0.76rem; }
+.of-months td { vertical-align: top; }
 .of-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .of-tabs button { border: 1px solid #d5dbe5; background: #fff; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 0.86rem; font-weight: 600; color: #475569; cursor: pointer; }
 .of-tabs button.on { background: #3f4393; border-color: #3f4393; color: #fff; }

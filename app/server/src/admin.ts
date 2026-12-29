@@ -266,7 +266,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
               (SELECT count(*) FROM users x WHERE x.ulb_id = b.id AND x.active) AS users,
               (SELECT count(*) FROM stretches x WHERE x.ulb_id = b.id AND x.source = 'site' AND x.deleted_at IS NULL AND NOT x.hidden) AS works,
               (SELECT count(*) FROM issues x WHERE x.ulb_id = b.id AND x.status <> 'resolved') AS open_issues,
-              (SELECT count(*) FROM grievances x WHERE x.ulb_id = b.id AND x.status IN ('new','assigned')) AS open_grievances
+              (SELECT count(*) FROM grievances x WHERE x.ulb_id = b.id AND x.status IN ('new','assigned') AND NOT x.restricted) AS open_grievances
        FROM ulbs b ORDER BY b.id`);
     return {
       current: u.ulb_id, home: u.home_ulb_id,

@@ -38,7 +38,7 @@ export const ACTIONS = [
   { key: 'reform.approve', group: 'Reforms', label: 'Give the final approval on reform indicator reports (Commissioner)' },
   { key: 'reform.review', group: 'Reforms', label: 'Approve super-checked reform indicator reports (PDMC)' },
   { key: 'reform.masters', group: 'Reforms', label: 'Add and change the masters: stages, project indicators, work indicators' },
-  { key: 'office.record', group: 'Compliance', label: 'Keep the office records (consultations, environment, PIU staff and training, design check, O&M checklist)' },
+  { key: 'office.record', group: 'Compliance', label: 'Keep the office records (consultations, environment, PIU staff and training, design check, O&M checklist, monthly worker and contractor returns) and register complaints' },
   { key: 'office.approve', group: 'Compliance', label: 'Approve office records (operations manual, design check, O&M checklist)' },
   { key: 'stage.set', group: 'Reforms', label: 'Set the work stage of a work stretch in order, skips are flagged (decides its work indicators)' },
   { key: 'action.manage', group: 'Reforms', label: 'Manage corrective actions: assign the owner, change the due date and severity, close or reopen' },
