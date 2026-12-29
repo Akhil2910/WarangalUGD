@@ -35,6 +35,8 @@ export const ACTIONS = [
   { key: 'reform.approve', group: 'Reforms', label: 'Approve reform indicator reports (Commissioner)' },
   { key: 'reform.review', group: 'Reforms', label: 'Review approved reform indicator reports (PDMC)' },
   { key: 'reform.masters', group: 'Reforms', label: 'Add and change the masters: stages, project indicators, work indicators' },
+  { key: 'office.record', group: 'Compliance', label: 'Keep the office records (consultations, environment, PIU staff and training, design check, O&M checklist)' },
+  { key: 'office.approve', group: 'Compliance', label: 'Approve office records (operations manual, design check, O&M checklist)' },
   { key: 'stage.set', group: 'Reforms', label: 'Set the work stage of a work stretch in order, skips are flagged (decides its work indicators)' },
   { key: 'action.manage', group: 'Reforms', label: 'Manage corrective actions: assign the owner, change the due date and severity, close or reopen' },
   // issues and grievances
@@ -88,6 +90,8 @@ const DEFAULTS: Record<Action, Role[]> = {
   'reform.approve': ['commissioner'],
   'reform.review': ['pgdmc_officer'],
   'reform.masters': ['pmu_officer', 'commissioner', 'system_admin', 'super_admin'],
+  'office.record': ['piu_officer'],
+  'office.approve': ['commissioner'],
   'stage.set': FIELD,
   'action.manage': ['pmu_officer', 'commissioner'],
   'issue.report': FIELD,

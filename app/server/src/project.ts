@@ -17,6 +17,7 @@ import { dailyTasks } from './daily.ts';
 import { materialTasks } from './materials.ts';
 import { reformTasks } from './reforms.ts';
 import { workTasks } from './workind.ts';
+import { officeTasks } from './office.ts';
 import { timedTasks } from './timed.ts';
 import { actionTasks } from './actions.ts';
 import { cur, curPrefix } from './ulbctx.ts';
@@ -309,6 +310,7 @@ export function registerProject(app: FastifyInstance, db: Db) {
     tasks.push(...(await workTasks(q, u)));
     tasks.push(...(await actionTasks(q, u)));
     tasks.push(...(await timedTasks(q, u)));
+    tasks.push(...(await officeTasks(q, u)));
     tasks.sort((a, b) => rank[a.tone] - rank[b.tone] || String(a.due ?? '9').localeCompare(String(b.due ?? '9')));
     return { tasks };
   });

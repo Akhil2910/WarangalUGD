@@ -27,6 +27,7 @@ import { registerActions } from './actions.ts';
 import { registerScorecard } from './scorecard.ts';
 import { registerDraft11 } from './draft11.ts';
 import { registerCombined } from './combined.ts';
+import { registerOffice } from './office.ts';
 import { registerTimed } from './timed.ts';
 import { registerReformReports } from './reformreports.ts';
 
@@ -97,6 +98,7 @@ export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise
   registerDraft11(app, db);
   registerCombined(app, db);
   registerTimed(app, db);
+  registerOffice(app, db);
   registerReformReports(app, db);
   await loadDefaultProjectItems(db);
   app.get('/api/health', async () => {
