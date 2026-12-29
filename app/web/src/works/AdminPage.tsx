@@ -1,5 +1,6 @@
 /** Admin panel: users, roles and the permission grid, organisation and deadlines, audit log; for the State Admin also the ULBs. */
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { ISSUE_DUE_HOURS, ISSUE_KINDS } from 'shared';
 import { api, type User } from '../api.ts';
 import { Icon } from '../ui.tsx';
 import { Modal } from './Modal.tsx';
@@ -7,7 +8,7 @@ import { fmtTime } from './util.tsx';
 
 type Section = 'users' | 'roles' | 'settings' | 'audit' | 'ulbs';
 interface Overview { ulb: { id: number; name: string; name_local: string; code: string; settings: Settings }; users: number; active_users: number; roles_in_use: number; can: Record<string, boolean> }
-interface Settings { short_name: string; app_title: string; grievance_due_days: number; issue_due_days: { high: number; medium: number; low: number }; stretch_checks?: 'work_indicators' | 'checklist' }
+interface Settings { short_name: string; app_title: string; grievance_due_days: number; issue_due_days: { high: number; medium: number; low: number }; issue_due_hours: Record<string, number | null>; stretch_checks?: 'work_indicators' | 'checklist' }
 interface URow { id: string; email: string; name: string; designation: string; phone: string; role: string; role_key: string; role_label: string; areas: { all?: boolean; admin_zones?: string[]; wards?: number[] }; active: boolean; last_sign_in: string | null }
 interface RoleRow { key: string; label: string; base_role: string; builtin: boolean; active: boolean; duty: string; grants: string[]; changed: boolean; users: number }
 interface ActionDef { key: string; group: string; label: string }
@@ -264,9 +265,11 @@ function RoleForm({ r, roles, onClose }: { r: RoleRow | null; roles: RoleRow[]; 
 }
 
 // ---------------- organisation and deadlines ----------------
+const HOUR_KINDS = ISSUE_KINDS.filter((k) => k.key in ISSUE_DUE_HOURS);
 function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
   const s = o.ulb.settings;
   const [f, setF] = useState({ name: o.ulb.name, name_local: o.ulb.name_local, short_name: s.short_name, app_title: s.app_title, grievance_due_days: s.grievance_due_days, ...s.issue_due_days, stretch_checks: s.stretch_checks ?? 'work_indicators' });
+  const [hrs, setHrs] = useState<Record<string, string>>(() => Object.fromEntries(HOUR_KINDS.map((k) => [k.key, s.issue_due_hours[k.key] === null ? '' : String(s.issue_due_hours[k.key] ?? 0)])));
   const [msg, setMsg] = useState('');
   const num = (k: 'grievance_due_days' | 'high' | 'medium' | 'low', label: string) => (
     <label className="field">{label}<span className="days-in"><input type="number" min={1} max={180} value={f[k]} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) })} /> days</span></label>
@@ -274,7 +277,7 @@ function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
   const save = async () => {
     setMsg('');
     try {
-      await api('/api/admin/settings', { name: f.name, name_local: f.name_local, short_name: f.short_name, app_title: f.app_title, grievance_due_days: f.grievance_due_days, issue_due_days: { high: f.high, medium: f.medium, low: f.low }, stretch_checks: f.stretch_checks });
+      await api('/api/admin/settings', { name: f.name, name_local: f.name_local, short_name: f.short_name, app_title: f.app_title, grievance_due_days: f.grievance_due_days, issue_due_days: { high: f.high, medium: f.medium, low: f.low }, issue_due_hours: Object.fromEntries(HOUR_KINDS.map((k) => [k.key, hrs[k.key].trim() === '' ? null : Number(hrs[k.key])])), stretch_checks: f.stretch_checks });
       setMsg('Saved. New issues and grievances use these deadlines; existing ones keep theirs.');
       onSaved();
     } catch (e) { setMsg((e as Error).message); }
@@ -300,10 +303,12 @@ function SettingsForm({ o, onSaved }: { o: Overview; onSaved: () => void }) {
         <div className="dsec-head"><div className="dsec-titles"><span className="dsec-ico"><Icon name="issues" /></span><div><h3>Deadlines</h3><div className="dsec-sub">Time allowed before something counts as overdue</div></div></div></div>
         {num('grievance_due_days', 'Citizen grievance — answer within')}
         <div className="two">
-          {num('high', 'Issue, high severity')}
-          {num('medium', 'Issue, medium severity')}
-          {num('low', 'Issue, low severity')}
+          {num('high', '“Compliance not met”, high severity')}
+          {num('medium', '“Compliance not met”, medium severity')}
+          {num('low', '“Compliance not met”, low severity')}
         </div>
+        <div className="field"><span>Issues: hours to put each kind right</span><span className="muted small">0 = by the end of the same day. Empty = no limit is set, and the issue is never marked overdue.</span></div>
+        <div className="two">{HOUR_KINDS.map((k) => <label key={k.key} className="field">{k.label}<span className="days-in"><input type="number" min={0} max={2160} value={hrs[k.key]} onChange={(e) => setHrs({ ...hrs, [k.key]: e.target.value })} /> hours</span></label>)}</div>
         {msg && <p className={msg.startsWith('Saved') ? 'ok' : 'error'}>{msg}</p>}
         <div className="row-btns"><button className="btn primary" onClick={save}>Save settings</button></div>
       </section>
@@ -316,7 +321,7 @@ const WHAT: Record<string, string> = {
   sign_in: 'Signed in', sign_in_failed: 'Failed sign-in', admin_user_added: 'Added a user', admin_user_changed: 'Changed a user', admin_password_set: 'Set a password',
   admin_role_saved: 'Saved a role', admin_permissions_saved: 'Changed permissions', admin_permissions_reset: 'Reset permissions', admin_settings_saved: 'Changed settings',
   passwords_set: 'Set passwords (command)', project_override: 'Project override', project_settings: 'Project dates', project_item_added: 'Added a project item', project_item_changed: 'Changed a project item',
-  utilities_imported: 'Imported utilities',
+  utilities_imported: 'Imported utilities', issue_extended: 'Gave an issue more time', issue_voided: 'Voided an issue',
 };
 function Audit() {
   const [rows, setRows] = useState<{ id: number; action: string; detail: unknown; at: string; name: string | null; email: string | null }[]>([]);

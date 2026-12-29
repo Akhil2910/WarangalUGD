@@ -127,7 +127,7 @@ await check('users: add, change, set password, switch off; nobody switches off t
 await check('settings: deadlines apply to new issues and grievances', async () => {
   const s = (await admin.get('/api/admin/settings')).json().ulb;
   assert.equal(s.settings.grievance_due_days, 3);
-  assert.equal((await admin.post('/api/admin/settings', { name: s.name, name_local: s.name_local, short_name: 'GWMC', app_title: 'Warangal UGD Tracker', grievance_due_days: 5, issue_due_days: { high: 1, medium: 4, low: 9 } })).statusCode, 200);
+  assert.equal((await admin.post('/api/admin/settings', { name: s.name, name_local: s.name_local, short_name: 'GWMC', app_title: 'Warangal UGD Tracker', grievance_due_days: 5, issue_due_days: { high: 1, medium: 4, low: 9 }, issue_due_hours: { water_leak: 24 } })).statusCode, 200);
   const r = (await piu.post('/api/issues', { kind: 'water_leak', count: 1, severity: 'high', remark: 'Settings test', lon: 79.55, lat: 17.98, photos: [] })).json();
   assert.ok(r.code, JSON.stringify(r));
   const issue = (await piu.get(`/api/issues?status=active`)).json().rows.find((x: { code: string }) => x.code === r.code);

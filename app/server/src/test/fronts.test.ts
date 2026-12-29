@@ -303,10 +303,10 @@ await check('bad input is refused plainly', async () => {
 
 await check('Contractor Safety Officer: listed, narrow, a row for every action, in a new ULB too', async () => {
   const admin = await user('system_admin'), state = await user('super_admin');
-  const key = SAFETY_OFFICER.key;
+  const key = SAFETY_OFFICER.key, GRANTS = ['check.record', 'files.upload', 'incident.report', 'issue.fix', 'issue.report'];
   const role = (await ok(admin.get('/api/admin/roles'))).roles.find((r: { key: string }) => r.key === key);
   assert.equal(role.label, 'Contractor Safety Officer'); assert.equal(role.base_role, 'contractor'); assert.equal(role.builtin, false); assert.equal(role.active, true);
-  assert.deepEqual([...role.grants].sort(), ['files.upload', 'issue.report']);
+  assert.deepEqual([...role.grants].sort(), GRANTS);
   assert.ok((await ok(pmu.get('/api/timed'))).roles.some((r: { key: string }) => r.key === key));
   // a release that adds an action must add its row for this role: without one the role would get what a Contractor has
   const rows = async (ulb: number) => (await db.query<{ action: string }>('SELECT action FROM role_permissions WHERE ulb_id = $1 AND role_key = $2', [ulb, key])).map((r) => r.action).sort();
@@ -317,12 +317,12 @@ await check('Contractor Safety Officer: listed, narrow, a row for every action, 
   await ok(safety.post(`/api/stretches/${B}/work-stage`, { to: 1, note: 'x' }), 403);
   assert.equal((await tasks(safety)).length, 0);
   assert.equal((await db.query('SELECT 1 FROM users WHERE role_key = $1', [key])).length, 1); // only the one this test made
-  assert.deepEqual([...(await ok(admin.post(`/api/admin/roles/${key}/reset`, {}))).grants].sort(), ['files.upload', 'issue.report']);
+  assert.deepEqual([...(await ok(admin.post(`/api/admin/roles/${key}/reset`, {}))).grants].sort(), GRANTS);
   assert.deepEqual(await rows(1), [...ACTION_KEYS].sort());
   const k = await ok(state.post('/api/admin/ulbs', { code: 'KMC', name: 'Khammam Municipal Corporation', admin: { name: 'KMC Admin', email: 'admin@kmc.test', password: 'kmc-admin-pass1' } }));
   assert.deepEqual(await rows(k.id), [...ACTION_KEYS].sort());
   const kAdmin = await user('system_admin', { ulb: k.id });
-  assert.deepEqual([...(await ok(kAdmin.get('/api/admin/roles'))).roles.find((r: { key: string }) => r.key === key).grants].sort(), ['files.upload', 'issue.report']);
+  assert.deepEqual([...(await ok(kAdmin.get('/api/admin/roles'))).roles.find((r: { key: string }) => r.key === key).grants].sort(), GRANTS);
   // another ULB sees nothing of these fronts
   assert.deepEqual((await ok(kAdmin.get('/api/fronts'))).fronts, []); await ok(kAdmin.get(`/api/fronts/${F}`), 404);
 });

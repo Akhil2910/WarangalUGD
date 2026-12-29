@@ -1,11 +1,12 @@
 /** "Report issue" pop-up: anywhere on the map (a tapped place or the phone's GPS) or on a work stretch. */
 import { useState } from 'react';
-import { ISSUE_KINDS, type Severity } from 'shared';
+import { hoursText, ISSUE_KINDS, REPORT_KINDS, type Severity } from 'shared';
 import { api } from '../api.ts';
+import { dueHours } from '../perm.ts';
 import { Modal } from './Modal.tsx';
 import { uploadFile, useGps, type Uploaded } from './util.tsx';
 
-const KINDS = ISSUE_KINDS.filter((k) => k.key !== 'compliance');
+const KINDS = REPORT_KINDS;
 const PLACEHOLDER: Record<string, string> = {
   drain_clogged: 'e.g. gravel dumped in the side drain opposite the school',
   taps_broken: 'e.g. two house tap connections cut near door no. 4-12',
@@ -16,6 +17,11 @@ const PLACEHOLDER: Record<string, string> = {
   uneven_backfill: 'e.g. back-fill heaped 20 cm above the road',
   drain_damaged: 'e.g. drain wall broken for 3 m',
   culvert_damaged: 'e.g. culvert slab cracked by the excavator',
+  access_blocked: 'e.g. the way into the health centre is closed by the trench',
+  building_damage: 'e.g. the owner says the front wall cracked last week',
+  dumped_waste: 'e.g. about two loads of soil left on the lake side',
+  opening_unprotected: 'e.g. manhole left open with no cover or barricade',
+  no_pipe_test: 'e.g. trench closed before the pipe was tested',
   other: 'Describe the problem',
 };
 
@@ -28,6 +34,8 @@ export function ReportIssueModal({ at, stretchCode, onDone }: {
   const [sevTouched, setSevTouched] = useState(false);
   const [remark, setRemark] = useState('');
   const [photos, setPhotos] = useState<Uploaded[]>([]);
+  const [spot, setSpot] = useState('');
+  const [blocks, setBlocks] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const { gps, state } = useGps(true);
@@ -41,7 +49,7 @@ export function ReportIssueModal({ at, stretchCode, onDone }: {
     setErr('');
     try {
       const r = await api<{ code: string }>('/api/issues', {
-        kind, count, severity, remark, photos: photos.map((p) => p.id), gps,
+        kind, count, severity, remark, photos: photos.map((p) => p.id), gps, spot_note: spot, ...(kind === 'dumped_waste' ? { blocks_drain: blocks } : {}),
         ...(stretchCode ? { stretch_code: stretchCode } : {}), ...(at ? { lon: at.lon, lat: at.lat } : {}),
       });
       onDone(r.code);
@@ -63,7 +71,10 @@ export function ReportIssueModal({ at, stretchCode, onDone }: {
       <p className="muted where">{where}</p>
       <label className="field">What is the problem?
         <select value={kind} onChange={(e) => pick(e.target.value)}>{KINDS.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
+        <span className="muted small fr-hint">Time to put it right: {hoursText(kind === 'dumped_waste' && blocks ? 0 : dueHours(kind))}</span>
       </label>
+      {kind === 'dumped_waste' && <label className="ms-check"><input type="checkbox" checked={blocks} onChange={(e) => setBlocks(e.target.checked)} /><span>It blocks a drain (to be cleared the same day)</span></label>}
+      <label className="field">Exact place (optional)<input value={spot} maxLength={500} onChange={(e) => setSpot(e.target.value)} placeholder="e.g. opposite house 4-12" /></label>
       <div className="two">
         <div className="field">How many?
           <div className="stepper">

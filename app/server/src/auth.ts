@@ -37,7 +37,7 @@ export interface SessionUser {
   home_ulb_id: number;
   ulb_prefix: string;
   /** The ULB's short code, name and app title, for the header. */
-  ulb: { code: string; short_name: string; name: string; app_title: string };
+  ulb: { code: string; short_name: string; name: string; app_title: string; issue_due_hours: Record<string, number | null> };
   role_key: string;
   role_label: string;
   perms: Action[];
@@ -135,7 +135,7 @@ async function loadUser(db: Db, req: FastifyRequest): Promise<SessionUser | unde
   const info = await ulbOf(db.query.bind(db), ulb);
   const key = user.role_key || user.role;
   const e = await roleEntry(db.query.bind(db), ulb, key, user.role);
-  return { ...user, ulb_id: ulb, home_ulb_id: home, ulb_prefix: prefixFor(ulb, info.code), ulb: { code: info.code, short_name: info.settings.short_name, name: info.name, app_title: info.settings.app_title }, role_key: key, role_label: e.label, perms: e.grants };
+  return { ...user, ulb_id: ulb, home_ulb_id: home, ulb_prefix: prefixFor(ulb, info.code), ulb: { code: info.code, short_name: info.settings.short_name, name: info.name, app_title: info.settings.app_title, issue_due_hours: info.settings.issue_due_hours }, role_key: key, role_label: e.label, perms: e.grants };
 }
 
 // /api/auth/me answers {user: undefined} when signed out (no error), so the app can show the sign-in page.

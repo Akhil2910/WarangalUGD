@@ -72,7 +72,7 @@ const FIELDS: Record<FrontRecordKind, { sections: Choice; fields: Field[] }> = {
 
 const metres = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`);
 
-function FilesField({ value, onChange, photo, gps, onBusy }: { value: FrontFile[]; onChange: (add: FrontFile[], drop?: string) => void; photo: boolean; gps: Gps | null; onBusy: (n: number) => void }) {
+export function FilesField({ value, onChange, photo, gps, onBusy }: { value: FrontFile[]; onChange: (add: FrontFile[], drop?: string) => void; photo: boolean; gps: Gps | null; onBusy: (n: number) => void }) {
   const [pend, setPend] = useState<{ name: string; error?: string }[]>([]);
   const add = async (list: File[]) => {
     for (const file of list) {

@@ -162,7 +162,7 @@ export async function dailyReport(q: Q, from: string, to: string, pkg: number | 
   }
   // the rest of the picture for the same period and area
   const area = wards ? ` AND ward = ANY($3::int[])` : '';
-  const [iss] = await q<{ opened: string; resolved: string }>(`SELECT count(*) FILTER (WHERE created_at::date BETWEEN $1::date AND $2::date) AS opened, count(*) FILTER (WHERE resolved_at::date BETWEEN $1::date AND $2::date) AS resolved FROM issues WHERE ulb_id = ${U()}${area}`, params);
+  const [iss] = await q<{ opened: string; resolved: string }>(`SELECT count(*) FILTER (WHERE created_at::date BETWEEN $1::date AND $2::date) AS opened, count(*) FILTER (WHERE resolved_at::date BETWEEN $1::date AND $2::date) AS resolved FROM issues WHERE voided_at IS NULL AND ulb_id = ${U()}${area}`, params);
   const [gr] = await q<{ received: string; resolved: string }>(`SELECT count(*) FILTER (WHERE created_at::date BETWEEN $1::date AND $2::date) AS received, count(*) FILTER (WHERE resolved_at::date BETWEEN $1::date AND $2::date AND status = 'resolved') AS resolved FROM grievances WHERE ulb_id = ${U()}${area}`, params);
   const [cr] = await q<{ n: string }>(`SELECT count(*) AS n FROM compliance_records r JOIN stretches s ON s.code = r.stretch_code WHERE s.ulb_id = ${U()} AND r.recorded_at::date BETWEEN $1::date AND $2::date${wardSql}`, params);
   return {

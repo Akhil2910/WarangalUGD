@@ -14,6 +14,7 @@ import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { allowed, allowedAny } from '../perm.ts';
 import { fmtDate, fmtTime } from './util.tsx';
+import { SafetyNote } from './Safety.tsx';
 import { TimedStrip } from './Timed.tsx';
 import { ICode, MonthlySummary, PartsView } from './Parts.tsx';
 import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
@@ -204,6 +205,7 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
         {r?.can_act && (month || r.id === ind.report?.id) && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {canReport && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{status === 'returned' ? 'Report again' : month ? `Report ${month.label}` : status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
+        {(reporting || r?.can_act) && <SafetyNote code={code} show={ind.show} month={month?.key} />}
         {reporting && <ReportForm key={mk} code={ind.code} ask={month ? month.ask : ind.parts} month={month?.key} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
         {!r && !canReport && <p className="muted small">Not reported yet. The PIU Officer of this area reports it.</p>}
       </div>

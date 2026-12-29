@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ROLE_RANK } from 'shared';
+import { opensRestricted } from 'shared';
 import { STATE_DIR } from './config.ts';
 import { HttpError } from './auth.ts';
 import type { Db } from './db.ts';
@@ -54,9 +54,14 @@ export function registerFiles(app: FastifyInstance, db: Db) {
   app.get<{ Params: { id: string } }>('/api/files/:id', async (req, reply) => {
     const id = req.params.id;
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'Not found.');
-    const rows = await db.query<{ mime: string; name: string }>(`SELECT mime, name FROM files WHERE id = $1 AND ulb_id = ${U()}`, [id]);
+    const rows = await db.query<{ mime: string; name: string; restricted_incident: string | null }>(`SELECT mime, name, restricted_incident FROM files WHERE id = $1 AND ulb_id = ${U()}`, [id]);
     if (!rows.length || !existsSync(path.join(FILES_DIR, id))) throw new HttpError(404, 'Not found.');
-    reply.header('Cache-Control', 'private, max-age=86400');
+    const sealed = rows[0].restricted_incident; // evidence of a restricted incident: only for those who may open it, and logged
+    if (sealed) {
+      if (!opensRestricted(req.user!.role)) throw new HttpError(404, 'Not found.');
+      await db.query(`INSERT INTO incident_events (ulb_id, incident_id, by_user, kind, note) VALUES (${U()}, $1, $2, 'opened', $3)`, [sealed, req.user!.id, `File: ${rows[0].name || id}`]);
+    }
+    reply.header('Cache-Control', sealed ? 'no-store' : 'private, max-age=86400');
     reply.header('Content-Disposition', `inline; filename="${rows[0].name.replace(/[^\w.\- ]/g, '_') || id}"`);
     reply.header('X-Content-Type-Options', 'nosniff');
     // Sent as a buffer (files are at most 10 MB) so the stored type is kept; sendFile would guess from the name.

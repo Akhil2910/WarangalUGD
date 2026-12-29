@@ -2029,3 +2029,12 @@ button.sn-h { cursor: pointer; padding: 7px 10px; border-radius: 8px; opacity: 1
 .of-lines { display: grid; gap: 10px; justify-items: start; } .of-line { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; align-items: start; border: 1px solid #e5e9f0; border-radius: 10px; padding: 10px; background: #fbfcfe; } .of-line .wide { grid-column: auto; } .of-line > .field:first-child { grid-column: span 2; } .of-line > .link { justify-self: start; align-self: end; }
 .of-miss { border: 1px solid #fde3c8; background: #fffaf5; border-radius: 10px; padding: 10px 14px; font-size: 0.86rem; } .of-miss.bad { border-color: #fecaca; background: #fef2f2; } .of-miss ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 760px) { .of-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } .of-tabs button { flex: none; } .of-form, .of-dl { grid-template-columns: minmax(0, 1fr); } .of-list button { align-items: flex-start; flex-wrap: wrap; } .of-list .grow { flex-basis: 100%; } .of-line { grid-template-columns: 1fr 1fr; } .of-rounds li span { margin-left: 0; flex-basis: 100%; } }
+/* safety checks and incidents */
+.sf-item { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid #eef1f5; } .sf-item.no { background: #fffaf5; border-radius: 8px; padding: 10px; }
+.sf-q { display: flex; gap: 8px 16px; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; } .sf-q > span { flex: 1 1 18rem; min-width: 0; }
+.sf-item .chip.no.on { background: #dc2626; border-color: #dc2626; color: #fff; } .sf-item .chip.yes.on { background: #15803d; border-color: #15803d; color: #fff; }
+.sf-no { display: grid; gap: 8px; } .sf-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 10px; align-items: end; }
+.sf-front { display: grid; gap: 8px; } .sf-front p { margin: 0; } .sf-pad { padding: 0 16px; margin: 0 0 8px; }
+.sf-nights { display: flex; gap: 6px 8px; flex-wrap: wrap; align-items: center; font-size: 0.86rem; margin: 0; }
+.sf-tight { border: 1px solid #eef1f5; border-radius: 10px; margin: 6px 0 0; }
+.sf-sealed { background: #f5f3ff; border: 1px solid #ddd6fe; border-left: 4px solid #6d28d9; border-radius: 10px; padding: 10px 14px; } .sf-sealed p { margin: 4px 0 0; font-size: 0.86rem; }

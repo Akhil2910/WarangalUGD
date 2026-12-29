@@ -6,7 +6,7 @@ import { Modal } from './Modal.tsx';
 import { fmtDate, fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
 
 interface Act {
-  id: number; ref: string; source: 'project' | 'work'; reform: string; indicator: string; indicator_was: string; indicator_name: string; stretch_code: string | null; road_name: string | null;
+  id: number; ref: string; source: 'project' | 'work' | 'incident'; reform: string; indicator: string; indicator_was: string; indicator_name: string; stretch_code: string | null; road_name: string | null;
   period: string; result: ReformResult; finding: string; severity: ActionSeverity; owner_id: string | null; owner_name: string | null; due_date: string;
   status: ActionStatus; status_label: string; overdue: boolean; ageing: number; closure_note: string; closure_files: Uploaded[];
   can: { manage: boolean; done: boolean; close: boolean; reopen: boolean };
@@ -15,7 +15,7 @@ interface List { actions: Act[]; totals: { open: number; done: number; overdue: 
 export interface ActionFilter { status?: string; reform?: string; id?: number }
 
 const sevChip = (s: ActionSeverity) => <span className={`ca-sev ${s}`}><i />{ACTION_SEVERITY[s]}</span>;
-const where = (a: Act) => (a.source === 'work' ? `${a.stretch_code}${a.road_name ? ` · ${a.road_name}` : ''}` : `Project${a.period ? ` · ${a.period}` : ''}`);
+const where = (a: Act) => (a.source === 'work' ? `${a.stretch_code}${a.road_name ? ` · ${a.road_name}` : ''}` : a.source === 'incident' ? 'Incident' : `Project${a.period ? ` · ${a.period}` : ''}`);
 
 export function ActionsPage({ focus, onOpenStretch, onChanged }: { focus?: ActionFilter | null; onOpenStretch: (code: string) => void; onChanged: () => void }) {
   const [f, setF] = useState<{ status: string; severity: string; reform: string }>({ status: focus?.status ?? 'active', severity: '', reform: focus?.reform ?? '' });
@@ -65,7 +65,7 @@ export function ActionsPage({ focus, onOpenStretch, onChanged }: { focus?: Actio
                   {d.actions.map((a) => (
                     <tr key={a.id} className={`click ${a.overdue ? 'late' : ''}`} onClick={() => setOpen(a.id)}>
                       <td><b>{a.ref}</b></td>
-                      <td><span className="ms-code soft">{a.indicator}</span>{a.indicator_was && <span className="muted small"> earlier {a.indicator_was}</span>} <span className="small">{a.indicator_name}</span><div className="muted small">{a.reform} · {RESULT_SHORT[a.result]}</div></td>
+                      <td>{a.source === 'incident' ? <span>From an incident</span> : <span className="ms-code soft">{a.indicator}</span>}{a.indicator_was && <span className="muted small"> earlier {a.indicator_was}</span>} <span className="small">{a.indicator_name}</span><div className="muted small">{a.source === 'incident' ? a.finding : `${a.reform} · ${RESULT_SHORT[a.result]}`}</div></td>
                       <td className="small">{where(a)}</td>
                       <td className="ca-finding">{a.finding || '—'}</td>
                       <td>{sevChip(a.severity)}</td>
@@ -110,7 +110,7 @@ function ActionModal({ id, onClose, onDone, onOpenStretch }: { id: number; onClo
   };
   const KIND: Record<string, string> = { opened: 'Opened', assigned: 'Assigned', changed: 'Changed', done: 'Marked done', closed: 'Closed', reopened: 'Reopened' };
   return (
-    <Modal size="large" title={<>{a.ref} · {a.indicator} {a.indicator_name}</>} onClose={onClose}>
+    <Modal size="large" title={a.source === 'incident' ? `${a.ref} · from an incident` : <>{a.ref} · {a.indicator} {a.indicator_name}</>} onClose={onClose}>
       <div className="ca-det">
         <div className="ca-det-top">{sevChip(a.severity)}<span className={`ca-st ${a.status}`}>{a.status_label}</span>{a.overdue && <span className="ca-sev high"><i />Overdue</span>}<span className="muted small">{a.reform} · {RESULT_SHORT[a.result]} · opened {a.ageing} days ago</span></div>
         <div className="ca-grid">

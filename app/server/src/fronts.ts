@@ -17,7 +17,8 @@ import {
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { checkFiles, gpsSchema } from './files.ts';
-import { distanceToLine, inArea, iso, type Q } from './works.ts';
+import { distanceToLine, inArea, iso, loadStretch, type Q } from './works.ts';
+import { cardCame, raiseOnce } from './issues.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
 const U = () => Number(cur());
@@ -36,12 +37,12 @@ interface Rec {
 }
 interface Cut { code: string; day: string; by_name: string | null; road_name: string; ward: number }
 interface Site { id: number; name: string; location: string; approval_ref: string; active: boolean }
-interface Book { fronts: FrontRow[]; lines: Map<number, Line[]>; recs: Rec[]; sites: Site[]; packages: { id: number; code: string; name: string }[]; cuts: Map<string, Cut>; today: string }
+export interface Book { fronts: FrontRow[]; lines: Map<number, Line[]>; recs: Rec[]; sites: Site[]; packages: { id: number; code: string; name: string }[]; cuts: Map<string, Cut>; today: string }
 
 const frontOf = (r: Record<string, unknown>) => ({ ...r, id: Number(r.id), package_id: Number(r.package_id), ward: Number(r.ward), planned_start: day(r.planned_start), created_at: iso(r.created_at) }) as FrontRow;
 
 /** Everything about the fronts of this ULB. */
-async function book(q: Q): Promise<Book> {
+export async function book(q: Q): Promise<Book> {
   const fronts = (await q<Record<string, unknown>>(`SELECT id, name, package_id, ward, planned_start, status, ask, note, created_by, created_at FROM work_fronts WHERE ulb_id = ${U()} ORDER BY planned_start, id`)).map(frontOf);
   const lines = new Map<number, Line[]>();
   if (fronts.length) for (const r of await q<Line>(`SELECT f.front_id, s.code, s.road_name, s.max_depth_m, s.ward, s.admin_zone, s.length_m, COALESCE(s.work_stage, 0) AS work_stage
@@ -118,6 +119,12 @@ function uncarded(b: Book) {
 }
 
 const zoneOf = async (q: Q, ward: number) => (await q<{ admin_zone: string }>(`SELECT admin_zone FROM stretches WHERE ulb_id = ${U()} AND ward = $1 AND deleted_at IS NULL ORDER BY code LIMIT 1`, [ward]))[0]?.admin_zone ?? '';
+
+/** A stretch is recorded as dug: when no approved card covers it, one issue is raised. Digging itself is never stopped. */
+export async function raiseUncarded(t: Q, by: string, code: string) {
+  const b = await book(t), c = uncarded(b).find((x) => x.code === code && !x.later);
+  if (c) await raiseOnce(t, await loadStretch(t, code), { origin: 'card', ref: code, kind: 'no_card', title: 'Road cut without an approved pre-start card', remark: `Dug from ${dmy(c.day)}. ${c.front_name ? `Work front: ${c.front_name}` : 'It is in no work front'}`, front_id: c.front_id, by, note: 'Recorded as dug, with no approved pre-start card' });
+}
 
 /** My tasks: what waits for this person before digging. */
 export async function frontTasks(q: Q, u: SessionUser) {
@@ -442,6 +449,7 @@ export function registerFronts(app: FastifyInstance, db: Db) {
       refuse(await missingOf(t, b, r, f), r.kind === 'card' ? 'The card cannot be approved yet.' : 'It cannot be accepted yet.');
       const monsoon = r.kind === 'card' && needsMonsoon(r.data, f!.planned_start);
       if (monsoon && !body.monsoon_ok) throw new HttpError(400, 'Work is planned in the monsoon at a place that floods. Tick that you approve this, or return the card.');
+      if (r.kind === 'card') await cardCame(t, r.stretches, u.id);
       if (f) await supersede(t, f.id, r.kind as 'card' | 'baseline');
       else await t(`UPDATE front_records SET status = 'superseded', superseded_at = now(), updated_at = now() WHERE kind = 'clearance' AND ulb_id = ${U()} AND ward = $1 AND package_id = $2 AND status = 'accepted'`, [r.ward, r.package_id]);
       await t(`UPDATE front_records SET status = 'accepted', reason = $2, decided_by = $3, decided_at = now(), updated_at = now(), data = data || $4::jsonb WHERE id = $1`, [id, body.note, u.id, JSON.stringify(monsoon ? { monsoon_approved: true } : {})]);

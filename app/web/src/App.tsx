@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { PASSWORD_MIN_LENGTH } from 'shared';
 import { api, type User } from './api.ts';
 import { MapView } from './MapView.tsx';
-import { setPerms } from './perm.ts';
+import { setDueHours, setPerms } from './perm.ts';
 import { useFontSize } from './ui.tsx';
 import { PublicGrievance, PublicStatus } from './Public.tsx';
 import { Landing } from './Landing.tsx';
@@ -26,7 +26,7 @@ function StaffApp() {
   }, []);
   const refresh = () =>
     api<{ user?: User }>('/api/auth/me')
-      .then((r) => { setPerms(r.user?.perms); setUser(r.user ?? null); })
+      .then((r) => { setPerms(r.user?.perms); setDueHours(r.user?.ulb?.issue_due_hours); setUser(r.user ?? null); })
       .catch(() => setUser(null));
   useEffect(() => {
     refresh();

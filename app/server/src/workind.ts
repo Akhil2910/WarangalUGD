@@ -394,6 +394,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
       await t(`UPDATE stretches SET work_stage = $2 WHERE code = $1 AND ulb_id = ${U()}`, [code, b.to]);
       await t(`INSERT INTO stage_moves (ulb_id, stretch_code, from_no, to_no, note, by_user, skipped, explanation, explained_by, explained_at, on_date) VALUES (${U()},$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10)`,
         [code, from, b.to, b.note, u.id, JSON.stringify(skipped), why, why ? u.id : null, why ? new Date().toISOString() : null, on]);
+      if (b.to >= 1 && (from ?? 0) < 1) await (await import('./fronts.ts')).raiseUncarded(t, u.id, code); // loaded here: the two modules need each other
       await closeStageClocks(t, u, st as unknown as { code: string; max_dia_mm: number | null; max_depth_m: number | null }, from ?? firstStage(stages), b.to);
       return { code, from, on, to: b.to, note: b.note, skipped, explanation: why };
     });

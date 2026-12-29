@@ -11,6 +11,8 @@ import { applyLayerStyle, buildStyle, LAYER_GROUPS, PIPE_WIDTHS, STYLE_DEFS, sta
 import { ReportIssueModal } from './works/ReportIssue.tsx';
 import { StyleModal } from './works/StyleModal.tsx';
 import { StretchCard, type Card } from './works/StretchCard.tsx';
+import { SafetyPage, type SafetyFocus } from './works/Safety.tsx';
+import { IncidentsPage } from './works/Incidents.tsx';
 import { FrontsPage, type FrontFocus } from './works/Fronts.tsx';
 import { WorksPage, EMPTY_FILTERS, type Filters } from './works/WorksPage.tsx';
 import { CompliancePage } from './works/CompliancePage.tsx';
@@ -55,15 +57,15 @@ const bboxOf = (coords: unknown): BBox => {
   walk(coords);
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 };
-type Tab = 'fronts' | 'office' | 'verify' | 'timed' | 'reforms' | 'scorecard' | 'actions' | 'verified' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
+type Tab = 'fronts' | 'safety' | 'incidents' | 'office' | 'verify' | 'timed' | 'reforms' | 'scorecard' | 'actions' | 'verified' | 'wreports' | 'masters' | 'today' | 'dashboard' | 'dreports' | 'pprogress' | 'materials' | 'mrecon' | 'project' | 'map' | 'daily' | 'works' | 'issues' | 'grievances' | 'compliance' | 'utilities' | 'admin';
 const kept = (k: string) => { try { return !!sessionStorage.getItem(k); } catch { return false; } };
 type Hub = 'work' | 'map' | 'site' | 'compliance' | 'reports' | 'setup';
 /** The menu groups, each with its pages. The narrow bar and phones show the groups, with the pages as sub-tabs; the wide menu names them all. */
 const HUBS: { key: Hub; label: string; icon: string; leaves: [Tab, string, string][] }[] = [
   { key: 'work', label: 'Home', icon: 'home', leaves: [['today', 'Home', 'home'], ['verify', 'To verify', 'check'], ['timed', 'Timed activities', 'clock']] },
   { key: 'map', label: 'Map', icon: 'map', leaves: [['map', 'Map', 'map']] },
-  { key: 'site', label: 'Site', icon: 'works', leaves: [['works', 'Work stretches', 'works'], ['fronts', 'Before digging', 'check'], ['daily', 'Daily log', 'daily'], ['materials', 'Materials', 'box'], ['project', 'Project timeline', 'project'], ['utilities', 'Utilities', 'utilities']] },
-  { key: 'compliance', label: 'Compliance', icon: 'compliance', leaves: [['reforms', 'Reforms', 'reforms'], ['wreports', 'Work-indicator reports', 'legend'], ['office', 'Office records', 'daily'], ['compliance', 'Compliance items', 'compliance'], ['actions', 'Corrective actions', 'fix'], ['issues', 'Issues', 'issues'], ['grievances', 'Grievances', 'grievances']] },
+  { key: 'site', label: 'Site', icon: 'works', leaves: [['works', 'Work stretches', 'works'], ['fronts', 'Before digging', 'check'], ['safety', 'Safety checks', 'legend'], ['daily', 'Daily log', 'daily'], ['materials', 'Materials', 'box'], ['project', 'Project timeline', 'project'], ['utilities', 'Utilities', 'utilities']] },
+  { key: 'compliance', label: 'Compliance', icon: 'compliance', leaves: [['reforms', 'Reforms', 'reforms'], ['wreports', 'Work-indicator reports', 'legend'], ['office', 'Office records', 'daily'], ['compliance', 'Compliance items', 'compliance'], ['actions', 'Corrective actions', 'fix'], ['issues', 'Issues', 'issues'], ['incidents', 'Incidents', 'issues'], ['grievances', 'Grievances', 'grievances']] },
   { key: 'reports', label: 'Reports', icon: 'bars', leaves: [['dashboard', 'Dashboard', 'dashboard'], ['scorecard', 'Scorecard', 'bars'], ['verified', 'Verified results', 'compliance'], ['dreports', 'Daily reports', 'daily'], ['mrecon', 'Material reconciliation', 'box'], ['pprogress', 'Project progress', 'project']] },
   { key: 'setup', label: 'Set-up', icon: 'admin', leaves: [['masters', 'Masters', 'layers'], ['admin', 'Admin', 'admin']] },
 ];
@@ -75,7 +77,10 @@ const MENU: { key: string; label: string; hubs: Hub[]; closes?: boolean }[] = [
 const hubOf = (t: Tab): Hub => HUBS.find((h) => h.leaves.some(([l]) => l === t))!.key;
 /** Which page a My-tasks item belongs to (for the counts on the rail and the sub-tabs). */
 const VERIFY_KIND: Record<string, VKind> = { reform: 'reform', work: 'work', stretch_compliance: 'compliance', project: 'project', daily: 'daily', materials: 'materials', restoration: 'restoration', timed: 'timed', action: 'action' };
-const TASK_PAGE: Record<string, Tab> = { front: 'fronts', office: 'office', timed: 'timed', reform: 'reforms', work: 'wreports', stage_skip: 'wreports', action: 'actions', materials: 'materials', mrecon: 'mrecon', daily: 'daily', timeline: 'project', project: 'compliance', stretch_compliance: 'compliance', issue: 'issues', grievance: 'grievances' };
+const TASK_PAGE: Record<string, Tab> = { front: 'fronts', safety: 'safety', incident: 'incidents', office: 'office', timed: 'timed', reform: 'reforms', work: 'wreports', stage_skip: 'wreports', action: 'actions', materials: 'materials', mrecon: 'mrecon', daily: 'daily', timeline: 'project', project: 'compliance', stretch_compliance: 'compliance', issue: 'issues', grievance: 'grievances' };
+
+/** These are decided on their own page, not under "To verify". */
+const OWN_PAGE = ['front', 'office', 'safety', 'incident', 'issue'];
 
 /** Which style settings each layer switch has. */
 const STYLE_OF: Record<string, StyleKey[]> = {
@@ -110,6 +115,9 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const [openCode, setOpenCode] = useState<string | null>(null);
   /** Issue opened from its pin on the map (issues reported at a spot have no work stretch to open). */
   const [openIssue, setOpenIssue] = useState<string | null>(null);
+  const [issueView, setIssueView] = useState<{ view?: string; n: number }>({ n: 0 });
+  const [safetyFocus, setSafetyFocus] = useState<SafetyFocus | undefined>(undefined);
+  const [incidentFocus, setIncidentFocus] = useState<{ code: string; n: number } | undefined>(undefined);
   /** Timeline line to open in the Project tab (from My tasks). */
   const [projFocus, setProjFocus] = useState<number | null>(null);
   /** Daily log view to open (from My tasks). */
@@ -136,7 +144,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const dprTaken = useRef<Record<string, string>>({});
   const canMake = allowed('stretch.create');
   const isAdmin = allowedAny('admin.users', 'admin.roles', 'admin.settings', 'admin.audit');
-  const hubs = HUBS.map((h) => ({ ...h, leaves: h.leaves.filter(([l]) => (l !== 'grievances' || allowed('grievance.view')) && (l !== 'admin' || isAdmin) && (l !== 'verify' || canVerifySomething() || tasks.some((t) => t.tone === 'wait' && t.link.type !== 'front' && t.link.type !== 'office'))) })).filter((h) => h.leaves.length);
+  const hubs = HUBS.map((h) => ({ ...h, leaves: h.leaves.filter(([l]) => (l !== 'grievances' || allowed('grievance.view')) && (l !== 'admin' || isAdmin) && (l !== 'incidents' || user.role !== 'finance') && (l !== 'verify' || canVerifySomething() || tasks.some((t) => t.tone === 'wait' && !OWN_PAGE.includes(t.link.type)))) })).filter((h) => h.leaves.length);
   // the page last opened in each hub (kept on this device)
   const [lastLeaf, setLastLeaf] = useState<Record<string, Tab>>(() => { try { return JSON.parse(localStorage.getItem('wgl.nav') || '{}'); } catch { return {}; } });
   useEffect(() => {
@@ -630,6 +638,9 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
   const goTask = (t: Task) => {
     if (t.link.type === 'front') { setFrontFocus({ id: t.link.id ? Number(t.link.id) : undefined, clearance: t.link.clearance ? Number(t.link.clearance) : undefined, n: Date.now() }); return setTab('fronts'); }
     if (t.link.type === 'office') { setOfficeFocus({ tab: t.link.tab, id: t.link.id ? Number(t.link.id) : undefined }); return setTab('office'); }
+    if (t.link.type === 'safety') { setSafetyFocus({ check: t.link.check ? Number(t.link.check) : undefined, front: t.link.front ? Number(t.link.front) : undefined, view: t.link.view, n: Date.now() }); return setTab('safety'); }
+    if (t.link.type === 'incident') { setIncidentFocus({ code: t.link.code, n: Date.now() }); return setTab('incidents'); }
+    if (t.link.type === 'issue') { if (t.link.code) setOpenIssue(t.link.code); setIssueView({ view: t.link.view, n: Date.now() }); return setTab('issues'); }
     if (t.tone === 'wait') { // everything to verify is decided on one page
       const kind: VKind = VERIFY_KIND[t.link.type] ?? 'reform';
       setVerifyFocus({ kind: t.link.type === 'materials' && t.link.view === 'moves' ? 'moves' : kind, id: kind === 'reform' ? `${t.link.code}|${t.link.period}` : kind === 'project' ? `${t.link.key}|${t.link.period}` : undefined });
@@ -639,7 +650,6 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'stretch_compliance') { setCompLevel('stretches'); setTab('compliance'); }
     else if (t.link.type === 'timeline') { setProjFocus(Number(t.link.id)); setTab('project'); }
     else if (t.link.type === 'daily') { setDailyView(t.link.view ?? 'verify'); setTab('daily'); }
-    else if (t.link.type === 'issue') { if (t.link.code) setOpenIssue(t.link.code); setTab('issues'); }
     else if (t.link.type === 'grievance') setTab('grievances');
     else if (t.link.type === 'materials') { setMatView(t.link.view ?? ''); setTab('materials'); }
     else if (t.link.type === 'mrecon') setTab('mrecon');
@@ -649,7 +659,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'timed') { if (t.link.code) openStretchWork(t.link.code); else { setTimedView(t.link.view ?? 'mine'); setTab('timed'); } }
     else if (t.link.type === 'action') goActions(t.link.id ? { id: Number(t.link.id), status: '' } : { status: t.link.status });
   };
-  const leafCount = (l: Tab) => l === 'verify' ? countOf(tasks.filter((t) => t.tone === 'wait' && t.link.type !== 'front' && t.link.type !== 'office')) : countOf(tasks.filter((t) => TASK_PAGE[t.link.type] === l));
+  const leafCount = (l: Tab) => l === 'verify' ? countOf(tasks.filter((t) => t.tone === 'wait' && !OWN_PAGE.includes(t.link.type))) : countOf(tasks.filter((t) => TASK_PAGE[t.link.type] === l));
 
   const pickResult = (r: SearchResult) => {
     setResults([]);
@@ -866,7 +876,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
             onNew={canMake ? startWork : undefined} />
         )}
         {tab === 'issues' && meta && (
-          <IssuesPage zones={meta.admin_zones} onOpenStretch={setOpenCode} onGoTo={(lon, lat) => goToPoint(lon, lat, 19)} refreshKey={refreshKey} onChanged={changed} isCommissioner={allowed('issue.delete')} />
+          <IssuesPage key={issueView.n} view={issueView.view} zones={meta.admin_zones} onOpenStretch={setOpenCode} onGoTo={(lon, lat) => goToPoint(lon, lat, 19)} refreshKey={refreshKey} onChanged={changed} isCommissioner={allowed('issue.delete')} />
         )}
         {tab === 'project' && <ProjectPage key={projFocus ?? 0} focusId={projFocus} />}
         {tab === 'daily' && <DailyPage key={dailyView ?? ''} initialView={dailyView} onOpenStretch={setOpenCode} mode="entries" />}
@@ -882,6 +892,8 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
         {tab === 'office' && <OfficePage focus={officeFocus} onChanged={changed} onItems={() => { setCompLevel('project'); setTab('compliance'); }} />}
         {tab === 'timed' && <TimedPage key={timedView} refresh={openCode ?? ''} view={timedView} onStretch={openStretchWork} onChanged={changed} onMasters={() => { setMastersStart('activities'); setTab('masters'); }} />}
         {tab === 'fronts' && <FrontsPage key={frontFocus?.n ?? 0} focus={frontFocus ?? undefined} onStretch={openStretchWork} onChanged={changed} />}
+        {tab === 'safety' && <SafetyPage key={safetyFocus?.n ?? 0} focus={safetyFocus} onStretch={openStretchWork} onFronts={() => setTab('fronts')} onChanged={changed} />}
+        {tab === 'incidents' && <IncidentsPage key={incidentFocus?.n ?? 0} focus={incidentFocus} onStretch={setOpenCode} onAction={(id) => goActions({ id, status: '' })} onChanged={changed} />}
         {tab === 'materials' && <MaterialsPage key={matView} initialView={matView || undefined} meId={user.id} />}
         {tab === 'mrecon' && <MaterialRecon />}
         {tab === 'today' && user.role === 'pmu_officer' && <PmuHome tasks={tasks} name={user.name} refresh={refreshKey} onGo={goTask} onPage={(p) => { if (p === 'timed') setTimedView('late'); if (p === 'actions') goActions({ status: 'active' }); else setTab(p); }} />}

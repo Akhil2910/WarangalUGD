@@ -3,7 +3,7 @@
  * or the defaults of the role it is based on. Kept in memory; cleared whenever an admin changes the grid.
  * Also the ULB settings (deadlines, names) with the same caching.
  */
-import { ACTION_KEYS, defaultGrants, DUE_DAYS, GRIEVANCE_DUE_DAYS, ROLE_LABEL, type Action, type Role, type Severity } from 'shared';
+import { ACTION_KEYS, defaultGrants, DUE_DAYS, GRIEVANCE_DUE_DAYS, ISSUE_DUE_HOURS, ROLE_LABEL, type DueHours, type Action, type Role, type Severity } from 'shared';
 import type { Q } from './works.ts';
 import { cur } from './ulbctx.ts';
 
@@ -36,6 +36,8 @@ export const has = (u: { perms: readonly string[] }, a: Action) => u.perms.inclu
 // ---------------- ULB settings ----------------
 export interface UlbSettings {
   short_name: string; app_title: string; grievance_due_days: number; issue_due_days: Record<Severity, number>;
+  /** Hours to put an issue right, by kind; 0 = at once, null = no limit set. */
+  issue_due_hours: DueHours;
   /** What a work stretch is checked against: the reform work indicators (default) or the older 22-item checklist. */
   stretch_checks: 'work_indicators' | 'checklist';
 }
@@ -52,6 +54,7 @@ export async function ulbOf(q: Q, ulbId = cur()) {
       short_name: s.short_name ?? r?.code ?? '', app_title: s.app_title ?? 'UGD Tracker',
       grievance_due_days: s.grievance_due_days ?? GRIEVANCE_DUE_DAYS,
       issue_due_days: { ...DUE_DAYS, ...(s.issue_due_days ?? {}) },
+      issue_due_hours: { ...ISSUE_DUE_HOURS, ...(s.issue_due_hours ?? {}) },
       stretch_checks: s.stretch_checks === 'checklist' ? 'checklist' as const : 'work_indicators' as const,
     },
   };

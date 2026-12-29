@@ -30,6 +30,8 @@ import { registerCombined } from './combined.ts';
 import { registerOffice } from './office.ts';
 import { registerTimed } from './timed.ts';
 import { registerFronts } from './fronts.ts';
+import { registerSafety } from './safety.ts';
+import { registerIncidents } from './incidents.ts';
 import { registerReformReports } from './reformreports.ts';
 
 export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
@@ -101,6 +103,8 @@ export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise
   registerTimed(app, db);
   registerFronts(app, db);
   registerOffice(app, db);
+  registerSafety(app, db);
+  registerIncidents(app, db);
   registerReformReports(app, db);
   await loadDefaultProjectItems(db);
   app.get('/api/health', async () => {

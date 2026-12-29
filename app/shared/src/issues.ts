@@ -18,6 +18,13 @@ export const ISSUE_KINDS = [
   { key: 'uneven_backfill', label: 'Uneven back-fill', severity: 'low', source: 'status' },
   { key: 'drain_damaged', label: 'Drain damaged', severity: 'medium', source: 'manual' },
   { key: 'culvert_damaged', label: 'Culvert broken / damaged', severity: 'high', source: 'manual' },
+  { key: 'access_blocked', label: 'Access to an essential facility blocked', severity: 'high', source: 'manual' },
+  { key: 'building_damage', label: 'Building damage claimed', severity: 'medium', source: 'manual' },
+  { key: 'dumped_waste', label: 'Dumped soil or C&D waste', severity: 'medium', source: 'manual' },
+  { key: 'opening_unprotected', label: 'Opening left unprotected', severity: 'high', source: 'manual' },
+  { key: 'no_pipe_test', label: 'Back-filled without a passed pipe test or bedding check', severity: 'high', source: 'manual' },
+  { key: 'check_failed', label: 'Work-zone check item failed', severity: 'high', source: 'manual' },
+  { key: 'no_card', label: 'Road cut without an approved pre-start card', severity: 'high', source: 'manual' },
   { key: 'compliance', label: 'Compliance not met', severity: 'medium', source: 'compliance' },
   { key: 'other', label: 'Other', severity: 'medium', source: 'manual' },
 ] as const;
@@ -27,15 +34,42 @@ export const issueKind = (k: string) => ISSUE_KINDS.find((x) => x.key === k);
 export const MANUAL_KINDS = ISSUE_KINDS.filter((k) => k.source === 'manual');
 export const STATUS_KINDS = ISSUE_KINDS.filter((k) => k.source === 'status');
 
+/** Kinds only the app raises; they are not in the "Report issue" list. */
+export const SYSTEM_KINDS: readonly string[] = ['compliance', 'check_failed', 'no_card'];
+export const REPORT_KINDS = ISSUE_KINDS.filter((k) => !SYSTEM_KINDS.includes(k.key));
+
+/**
+ * Time to put an issue right, by kind, in hours (Draft 11: SS-05, SS-42). 0 = at once: by the end of the day it is raised.
+ * null = no limit is set yet (SS-63, building damage), so such an issue is never overdue. A ULB can change the values.
+ * "Compliance not met" keeps its days by severity (DUE_DAYS).
+ */
+export type DueHours = Record<string, number | null>;
+export const ISSUE_DUE_HOURS: DueHours = {
+  taps_broken: 48, water_leak: 48, drain_clogged: 48, not_motorable: 72, stagnation: 72, potholes: 72, uneven_backfill: 72, drain_damaged: 72,
+  culvert_damaged: 168, access_blocked: 4, dumped_waste: 24, opening_unprotected: 0, no_pipe_test: 0, check_failed: 0, no_card: 0, other: 0, building_damage: null,
+};
+export const hoursText = (h: number | null) => (h === null ? 'limit not set' : h === 0 ? 'at once' : h % 24 === 0 && h > 72 ? `${h / 24} days` : `${h} h`);
+/** End of a day in India, as a moment. */
+export const endOfDay = (d: string) => new Date(`${d}T23:59:59+05:30`);
+export const dueMoment = (h: number | null, from: Date = new Date()): Date | null => (h === null ? null : h === 0 ? endOfDay(indiaDate(from)) : new Date(from.getTime() + h * 3600000));
+/** What the comparison with the baseline survey showed, for building damage. */
+export const FINDINGS = { before: 'The damage was there before', new: 'New damage from the works', unclear: 'Could not tell' } as const;
+export type Finding = keyof typeof FINDINGS;
+/** Overdue issues are shown to the PIU after 7 days and to the Commissioner after 15 (Draft 11). */
+export const ESCALATE_PIU_DAYS = 7;
+export const ESCALATE_COMM_DAYS = 15;
+
 export const ISSUE_STATUS = [
   { key: 'open', label: 'Open', color: '#dc2626' },
   { key: 'assigned', label: 'Assigned', color: '#f59e0b' },
   { key: 'resolved', label: 'Resolved', color: '#16a34a' },
 ] as const;
+/** What an issue shows: its status, or that a fix waits to be confirmed, or that it was voided. */
+export const ISSUE_STATES = [ISSUE_STATUS[0], ISSUE_STATUS[1], { key: 'fixed', label: 'Fixed, to be confirmed', color: '#2563eb' }, ISSUE_STATUS[2], { key: 'voided', label: 'Voided', color: '#64748b' }] as const;
 export type IssueStatus = (typeof ISSUE_STATUS)[number]['key'];
 export const SEVERITY_COLOR: Record<Severity, string> = { high: '#dc2626', medium: '#f59e0b', low: '#94a3b8' };
 
-/** Days to fix, by severity, counted from the day the issue is raised (proposed default). */
+/** Days to fix, by severity, for "Compliance not met" (and for issues raised before the limits by kind). */
 export const DUE_DAYS: Record<Severity, number> = { high: 2, medium: 7, low: 14 };
 
 /** Count of each status-raised kind on a stretch. */

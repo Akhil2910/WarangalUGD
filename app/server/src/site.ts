@@ -28,7 +28,7 @@ interface Mh { id: number; code: string; lon: number; lat: number; ward: number;
 interface Pipe { id: number; code: string; from_mh: number; to_mh: number; dia_mm: number; material: string; length_m: number; ward: number; admin_zone: string }
 
 /** The next number after the highest one used in `table`.code (pattern captures the number). */
-export async function nextNo(q: Q, table: 'site_manholes' | 'site_pipes' | 'stretches' | 'issues' | 'work_groups', pattern: string) {
+export async function nextNo(q: Q, table: 'site_manholes' | 'site_pipes' | 'stretches' | 'issues' | 'work_groups' | 'incidents', pattern: string) {
   await q("SELECT pg_advisory_xact_lock(hashtext($1))", [`${table}:${U()}`]); // two people saving at once get different numbers (held to the end of the transaction)
   // the ULB's own codes only: GWMC "SP-000001", others "KMC-SP-000001"
   const pat = pattern.startsWith('^') ? `^${curPrefix().replace(/[^A-Za-z0-9]/g, (c) => `\\${c}`)}${pattern.slice(1)}` : pattern;

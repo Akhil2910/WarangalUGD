@@ -6,6 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { GRIEVANCE_CATEGORIES, GRIEVANCE_STATUS, indiaDate, ISSUE_KINDS, ISSUE_STATUS, SEVERITY_COLOR, STAGES, type WorkStatus } from 'shared';
+import { LATE } from './issues.ts';
 import type { Db } from './db.ts';
 import { projectState } from './project.ts';
 import { dprPipe, planTotals } from './dpr.ts';
@@ -45,9 +46,9 @@ export function registerDashboard(app: FastifyInstance, db: Db) {
     const wardOf = new Map(works.map((w) => [w.code, w]));
 
     // ---- issues and grievances ----
-    const issues = (await q<{ code: string; kind: string; severity: string; status: string; ward: number | null; admin_zone: string; stretch_code: string | null; created_at: unknown; resolved_at: unknown; due_date: unknown }>(
-      `SELECT i.code, i.kind, i.severity, i.status, i.ward, i.admin_zone, i.stretch_code, i.created_at, i.resolved_at, i.due_date FROM issues i
-       LEFT JOIN stretches s ON s.code = i.stretch_code WHERE i.ulb_id = ${U()} AND NOT coalesce(s.hidden, false)`))
+    const issues = (await q<{ code: string; kind: string; severity: string; status: string; ward: number | null; admin_zone: string; stretch_code: string | null; created_at: unknown; resolved_at: unknown; due_date: unknown; late: boolean }>(
+      `SELECT i.code, i.kind, i.severity, i.status, i.ward, i.admin_zone, i.stretch_code, i.created_at, i.resolved_at, i.due_date, ${LATE('i', '$1')} AS late FROM issues i
+       LEFT JOIN stretches s ON s.code = i.stretch_code WHERE i.ulb_id = ${U()} AND NOT coalesce(s.hidden, false) AND i.voided_at IS NULL`, [today]))
       .map((i) => ({ ...i, sewer: i.stretch_code ? wardOf.get(i.stretch_code)?.sewer ?? '' : '' })).filter(inArea);
     const griev = (await q<{ number: string; category: string; status: string; ward: number | null; admin_zone: string; stretch_code: string | null; created_at: unknown; resolved_at: unknown; due_date: unknown }>(
       `SELECT number, category, status, ward, admin_zone, stretch_code, created_at, resolved_at, due_date FROM grievances WHERE ulb_id = ${U()}`))
@@ -82,7 +83,7 @@ export function registerDashboard(app: FastifyInstance, db: Db) {
         },
         compliance: { ...c, score: c.due ? Math.round((c.verified / c.due) * 100) : null },
         issues: {
-          open: is.filter(isOpenI).length, high: is.filter((i) => isOpenI(i) && i.severity === 'high').length, overdue: is.filter((i) => isOpenI(i) && overdue(i)).length,
+          open: is.filter(isOpenI).length, high: is.filter((i) => isOpenI(i) && i.severity === 'high').length, overdue: is.filter((i) => i.late).length,
           resolved: resolvedI.length, avg_days_to_resolve: resolvedI.length ? r1(resolvedI.reduce((a, i) => a + days(i.created_at, i.resolved_at), 0) / resolvedI.length) : null,
           by_kind: ISSUE_KINDS.map((k) => ({ kind: k.key, label: k.label, open: is.filter((i) => i.kind === k.key && isOpenI(i)).length, total: is.filter((i) => i.kind === k.key).length })).filter((k) => k.total),
           by_severity: (['high', 'medium', 'low'] as const).map((sv) => ({ key: sv, label: sv[0].toUpperCase() + sv.slice(1), color: SEVERITY_COLOR[sv], open: is.filter((i) => i.severity === sv && isOpenI(i)).length, total: is.filter((i) => i.severity === sv).length })),

@@ -18,12 +18,12 @@ import { cur } from './ulbctx.ts';
 const U = () => Number(cur());
 
 export interface NewAction {
-  source: 'project' | 'work'; report_id: number; reform: string; indicator: string; indicator_id: number | null;
+  source: 'project' | 'work' | 'incident'; report_id: number; reform: string; indicator: string; indicator_id: number | null;
   stretch_code: string | null; period: string; result: string; finding: string; critical: boolean; by: string;
 }
 
 /** Open the action for an approved finding (once per report). Call inside the approving transaction. */
-export async function openAction(t: Q, a: NewAction) {
+export async function openAction(t: Q, a: NewAction): Promise<number | null> {
   const sev = actionSeverity(a.result as 'partial' | 'fail', a.critical);
   const due = addDays(indiaDate(), ACTION_DUE_DAYS[sev]);
   const rows = await t<{ id: string }>(
@@ -32,10 +32,11 @@ export async function openAction(t: Q, a: NewAction) {
     [a.source, a.report_id, a.reform, a.indicator, a.indicator_id, a.stretch_code, a.period, a.result, a.finding, sev, due, a.by]);
   if (rows[0]) await t(`INSERT INTO action_events (action_id, kind, note, detail, by_user) VALUES ($1, 'opened', $2, $3, $4)`,
     [rows[0].id, a.finding, JSON.stringify({ severity: sev, due }), a.by]);
+  return rows[0] ? Number(rows[0].id) : null;
 }
 
 interface Row {
-  id: string; source: 'project' | 'work'; report_id: string; reform: string; indicator: string; indicator_id: string | null; stretch_code: string | null;
+  id: string; source: 'project' | 'work' | 'incident'; report_id: string; reform: string; indicator: string; indicator_id: string | null; stretch_code: string | null;
   period: string; result: string; finding: string; severity: ActionSeverity; owner_id: string | null; owner_name: string | null; due_date: unknown;
   status: ActionStatus; closure_note: string; closure_files: { id: string; name: string; kind: string }[]; created_at: unknown; done_at: unknown; done_by: string | null; done_by_name: string | null;
   closed_at: unknown; ind_name: string | null; road_name: string | null;

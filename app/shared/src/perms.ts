@@ -46,11 +46,22 @@ export const ACTIONS = [
   { key: 'issue.report', group: 'Issues and grievances', label: 'Report issues' },
   { key: 'issue.resolve', group: 'Issues and grievances', label: 'Resolve and re-open issues' },
   { key: 'issue.assign', group: 'Issues and grievances', label: 'Assign issues' },
+  { key: 'issue.fix', group: 'Issues and grievances', label: 'Mark an issue as fixed, with a photo of the fix (the Site Engineer then confirms)' },
+  { key: 'issue.extend', group: 'Issues and grievances', label: 'Give an issue more time, with a reason' },
+  { key: 'issue.void', group: 'Issues and grievances', label: 'Void a duplicate or mistaken issue, with a reason (it stays listed)' },
   { key: 'issue.delete', group: 'Issues and grievances', label: 'Delete issues permanently' },
   { key: 'grievance.view', group: 'Issues and grievances', label: 'See citizen grievances (personal data)' },
   { key: 'grievance.mobile', group: 'Issues and grievances', label: 'See citizens’ full mobile numbers' },
   { key: 'grievance.act', group: 'Issues and grievances', label: 'Resolve, close or re-open grievances' },
   { key: 'grievance.assign', group: 'Issues and grievances', label: 'Reassign grievances' },
+  // safety checks and incidents
+  { key: 'check.record', group: 'Safety', label: 'Fill in the weekly work-zone check (a Contractor only while there is no Contractor Safety Officer)' },
+  { key: 'check.confirm', group: 'Safety', label: 'Confirm or return the weekly work-zone check, and close the issues it raises' },
+  { key: 'check.night', group: 'Safety', label: 'Record night checks' },
+  { key: 'incident.report', group: 'Safety', label: 'Report incidents' },
+  { key: 'incident.confirm', group: 'Safety', label: 'Confirm or return an incident report' },
+  { key: 'incident.investigate', group: 'Safety', label: 'Investigate incidents and sign them off (PIU)' },
+  { key: 'incident.signoff', group: 'Safety', label: 'Sign off serious incidents for TUFIDC and record the notice to KfW' },
   // utilities and files
   { key: 'utility.mark', group: 'Utilities and files', label: 'Mark and edit utilities on the map' },
   { key: 'utility.import', group: 'Utilities and files', label: 'Import utility files' },
@@ -103,7 +114,17 @@ const DEFAULTS: Record<Action, Role[]> = {
   'issue.report': FIELD,
   'issue.resolve': OFFICERS,
   'issue.assign': SENIOR,
+  'issue.fix': ['contractor', 'contracting_assistant', 'field_inspector'],
+  'issue.extend': ['piu_officer'],
+  'issue.void': ['piu_officer'],
   'issue.delete': ['commissioner'],
+  'check.record': ['contractor'],
+  'check.confirm': ['aee', 'dee'],
+  'check.night': ['piu_officer'],
+  'incident.report': FIELD,
+  'incident.confirm': ['aee', 'dee'],
+  'incident.investigate': ['piu_officer'],
+  'incident.signoff': ['pgdmc_officer'],
   'grievance.view': ['contracting_assistant', 'field_inspector', 'aee', 'dee', 'commissioner', 'viewer', 'contractor', 'piu_officer', 'pmu_officer', 'pgdmc_officer'],
   'grievance.mobile': OFFICERS,
   'grievance.act': OFFICERS,
@@ -126,4 +147,4 @@ export function defaultGrants(base: Role): Action[] {
  * row in the grid, because an action without a row follows the base role. So a release that adds an action also adds a row
  * for this role in its migration (the fronts test checks this).
  */
-export const SAFETY_OFFICER = { key: 'r_contractor_safety_officer', label: 'Contractor Safety Officer', base: 'contractor' as Role, grants: ['issue.report', 'files.upload'] as Action[] };
+export const SAFETY_OFFICER = { key: 'r_contractor_safety_officer', label: 'Contractor Safety Officer', base: 'contractor' as Role, grants: ['issue.report', 'issue.fix', 'check.record', 'incident.report', 'files.upload'] as Action[] };

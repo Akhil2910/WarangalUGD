@@ -6,7 +6,7 @@
 import bcrypt from 'bcryptjs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACTION_KEYS, ACTIONS, defaultGrants, PASSWORD_MIN_LENGTH, ROLE_DUTY, ROLE_LABEL, ROLES, SAFETY_OFFICER, type Action, type Role } from 'shared';
+import { ACTION_KEYS, ACTIONS, defaultGrants, ISSUE_DUE_HOURS, opensRestricted, PASSWORD_MIN_LENGTH, ROLE_DUTY, ROLE_LABEL, ROLES, SAFETY_OFFICER, type Action, type Role } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { has, invalidatePerms, invalidateSettings, roleEntry, ulbOf } from './perms.ts';
@@ -226,6 +226,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
     app_title: z.string().trim().min(3).max(60),
     grievance_due_days: z.number().int().min(1).max(60),
     issue_due_days: z.object({ high: z.number().int().min(1).max(90), medium: z.number().int().min(1).max(90), low: z.number().int().min(1).max(180) }),
+    issue_due_hours: z.partialRecord(z.enum(Object.keys(ISSUE_DUE_HOURS) as [string, ...string[]]), z.number().int().min(0).max(2160).nullable()).optional(),
     stretch_checks: z.enum(['work_indicators', 'checklist']).optional(),
   });
   app.post('/api/admin/settings', async (req) => {
@@ -245,6 +246,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
     need(u, 'admin.audit');
     const where = ['a.ulb_id = $1'];
     const vals: unknown[] = [u.ulb_id];
+    if (!opensRestricted(u.role)) where.push(`a.action NOT LIKE 'restricted%'`); // restricted incidents: only for those who may open them
     if (req.query.before && /^\d+$/.test(req.query.before)) { vals.push(Number(req.query.before)); where.push(`a.id < $${vals.length}`); }
     if (req.query.what) { vals.push(`%${req.query.what.slice(0, 40)}%`); where.push(`a.action ILIKE $${vals.length}`); }
     if (req.query.who) { vals.push(`%${req.query.who.slice(0, 60)}%`); where.push(`(au.name ILIKE $${vals.length} OR au.email ILIKE $${vals.length})`); }

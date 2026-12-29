@@ -22,6 +22,9 @@ import { timedTasks } from './timed.ts';
 import { frontTasks } from './fronts.ts';
 import { actionTasks } from './actions.ts';
 import { cur, curPrefix } from './ulbctx.ts';
+import { issueTasks } from './issues.ts';
+import { safetyTasks } from './safety.ts';
+import { incidentTasks } from './incidents.ts';
 /** The current ULB as a plain number (safe to put straight into SQL). */
 const U = () => Number(cur());
 
@@ -297,9 +300,9 @@ export function registerProject(app: FastifyInstance, db: Db) {
       const n = rows.length;
       if (n) tasks.push({ kind: 'restoration', tone: 'wait', title: `Approve ${n} road restoration${n === 1 ? '' : 's'}`, detail: 'The road is restored and waiting for a decision', due: null, n, since: iso(rows[0].at), link: { type: 'restoration' } });
     }
-    const iss = await q<{ code: string; title: string; due_date: unknown; stretch_code: string | null }>(
-      `SELECT code, COALESCE(NULLIF(remark, ''), kind) AS title, due_date, stretch_code FROM issues WHERE assignee = $1 AND ulb_id = ${U()} AND status NOT IN ('resolved') ORDER BY due_date NULLS LAST LIMIT 20`, [u.id]).catch(() => []);
-    for (const i of iss) tasks.push({ kind: 'issue', tone: dateText(i.due_date) && dateText(i.due_date)! < st.today ? 'bad' : 'due', title: `Issue ${i.code}: ${String(i.title).slice(0, 80)}`, detail: i.stretch_code ? `Work stretch ${i.stretch_code}` : 'Issue', due: dateText(i.due_date), link: { type: 'issue', code: i.code } });
+    tasks.push(...(await issueTasks(q, u)));
+    tasks.push(...(await safetyTasks(q, u)));
+    tasks.push(...(await incidentTasks(q, u)));
     const gr = await q<{ number: string; category: string; due_date: unknown }>(
       `SELECT number, category, due_date FROM grievances WHERE assignee = $1 AND ulb_id = ${U()} AND status IN ('new', 'assigned') ORDER BY due_date LIMIT 20`, [u.id]).catch(() => []);
     for (const g of gr) tasks.push({ kind: 'grievance', tone: dateText(g.due_date) && dateText(g.due_date)! < st.today ? 'bad' : 'due', title: `Citizen grievance ${g.number}`, detail: g.category.replace(/_/g, ' '), due: dateText(g.due_date), link: { type: 'grievance', number: g.number } });
