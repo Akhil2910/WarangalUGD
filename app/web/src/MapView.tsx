@@ -637,7 +637,7 @@ export function MapView({ user, onSignOut }: { user: User; onSignOut: () => void
     else if (t.link.type === 'materials') { setMatView(t.link.view ?? ''); setTab('materials'); }
     else if (t.link.type === 'mrecon') setTab('mrecon');
     else if (t.link.type === 'reform') { setReformFocus({ code: t.link.code, period: t.link.period }); setTab('reforms'); }
-    else if (t.link.type === 'work') goWork({ status: t.link.status, mine: true });
+    else if (t.link.type === 'work') goWork(t.link.indicator ? { indicator: t.link.indicator } : { status: t.link.status, mine: true });
     else if (t.link.type === 'stage_skip') openStretchWork(t.link.code);
     else if (t.link.type === 'timed') { if (t.link.code) openStretchWork(t.link.code); else { setTimedView(t.link.view ?? 'mine'); setTab('timed'); } }
     else if (t.link.type === 'action') goActions(t.link.id ? { id: Number(t.link.id), status: '' } : { status: t.link.status });

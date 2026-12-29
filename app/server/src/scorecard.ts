@@ -4,6 +4,7 @@
  *  - a project indicator counts once, by its newest counted report;
  *  - a work indicator counts once for each work stretch, by its newest counted report there (all its stages together);
  *    "not reported" are the stretches where it is due now and has no counted report.
+ * A project indicator with nothing due yet (e.g. before commissioning) is not counted as "not reported".
  * "Counted" reports are those the Commissioner has approved (or the PDMC reviewed); with ?pending=1 also those
  * still going through the chain.
  */
@@ -12,7 +13,8 @@ import { REFORMS, type ReformResult } from 'shared';
 import type { Q } from './works.ts';
 import type { Db } from './db.ts';
 import { dueAt, firstStage, stagesOf } from './workind.ts';
-import { liveIndicators } from './combined.ts';
+import { liveIndicators, openRow } from './combined.ts';
+import { reformState } from './reforms.ts';
 import { openActionsByReform } from './actions.ts';
 import { cur } from './ulbctx.ts';
 const U = () => Number(cur());
@@ -50,6 +52,7 @@ export async function scorecard(q: Q, pending = false) {
     `SELECT coalesce(work_stage, ${first}) AS work_stage, count(*) AS n FROM stretches WHERE ulb_id = ${U()} AND deleted_at IS NULL AND NOT hidden GROUP BY 1`))
     .map((r) => ({ no: Number(r.work_stage), n: Number(r.n) }));
 
+  const notDue = new Set((await reformState(q, null)).reforms.flatMap((r) => r.indicators).filter((i) => i.status === 'not_due').map((i) => i.code));
   const reforms = REFORMS.map((rf) => {
     // one item per indicator code (a work indicator checked at several stages is one item)
     const codes = [...new Set(inds.filter((i) => i.reform === rf.code).map((i) => `${i.kind}|${i.code}`))];
@@ -59,11 +62,11 @@ export async function scorecard(q: Q, pending = false) {
       const t = empty();
       if (kind === 'project') {
         const r = proj.find((p) => p.indicator === code) ?? proj.find((p) => rows[0].folded.includes(p.indicator));
-        if (r) add(t, r.result, r.files); else t.not_reported = 1;
+        if (r) add(t, r.result, r.files); else t.not_reported = notDue.has(code) ? 0 : 1;
       } else {
         const mine = work.filter((w) => w.code === code);
         for (const r of mine) add(t, r.result, r.files);
-        const dueNow = (no: number) => rows.some((i) => dueAt(i, no, stages));
+        const dueNow = (no: number) => (rows[0].cycle === 'monthly' ? !!openRow(rows, no, stages) : rows.some((i) => dueAt(i, no, stages)));
         t.not_reported = perStage.filter((s) => dueNow(s.no)).reduce((a, s) => a + s.n, 0) - mine.filter((w) => dueNow(Number(w.work_stage))).length;
       }
       return { kind, code, show: rows[0].show, was: rows[0].was, name: rows[0].name, tally: t };

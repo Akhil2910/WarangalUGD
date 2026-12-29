@@ -32,27 +32,27 @@ export async function pipelineAges(q: Q) {
   }));
   return {
     project: sum(await latest('reform_reports', 'reform_steps', 'indicator, period')),
-    work: sum(await latest('work_reports', 'work_steps', 'stretch_code, indicator_id')),
+    work: sum(await latest('work_reports', 'work_steps', 'stretch_code, indicator_id, period')),
   };
 }
 
-interface VRow { kind: 'project' | 'work'; id: string; code: string; name: string; reform: string; place: string; result: ReformResult; files: unknown[]; observation: boolean; submitted_at: unknown; reviewed_at: unknown; reviewed_by: string | null }
+interface VRow { kind: 'project' | 'work'; id: string; code: string; name: string; reform: string; place: string; period: string; result: ReformResult; files: unknown[]; observation: boolean; submitted_at: unknown; reviewed_at: unknown; reviewed_by: string | null }
 export async function verified(q: Q, f: { kind?: string; result?: string } = {}) {
   const rows = await q<VRow>(
-    `SELECT 'project' AS kind, r.id, r.indicator AS code, coalesce(i.name, '') AS name, coalesce(i.reform, '') AS reform, r.period AS place, r.result, r.files, r.observation, r.submitted_at,
+    `SELECT 'project' AS kind, r.id, r.indicator AS code, coalesce(i.name, '') AS name, coalesce(i.reform, '') AS reform, r.period AS place, r.period, r.result, r.files, r.observation, r.submitted_at,
             s.at AS reviewed_at, us.name AS reviewed_by
        FROM reform_reports r JOIN reform_steps s ON s.report_id = r.id AND s.step = 'reviewed' LEFT JOIN users us ON us.id = s.by_user
-       LEFT JOIN indicator_master i ON i.ulb_id = r.ulb_id AND i.kind = 'project' AND i.code = r.indicator
+       LEFT JOIN LATERAL (SELECT name, reform FROM indicator_master m WHERE m.ulb_id = r.ulb_id AND m.code = r.indicator ORDER BY m.kind, m.active DESC, m.id LIMIT 1) i ON true
       WHERE r.ulb_id = ${U()} AND r.status = 'reviewed'
      UNION ALL
-     SELECT 'work', r.id, i.code, i.name, i.reform, r.stretch_code, r.result, r.files, r.observation, r.submitted_at, s.at, us.name
+     SELECT 'work', r.id, i.code, i.name, i.reform, r.stretch_code, r.period, r.result, r.files, r.observation, r.submitted_at, s.at, us.name
        FROM work_reports r JOIN work_steps s ON s.report_id = r.id AND s.step = 'reviewed' LEFT JOIN users us ON us.id = s.by_user
        JOIN indicator_master i ON i.id = r.indicator_id
       WHERE r.ulb_id = ${U()} AND r.status = 'reviewed'
      ORDER BY reviewed_at DESC LIMIT 2000`);
   const cb = await combined(q);
   const all = rows.map((r) => ({
-    kind: r.kind, id: Number(r.id), code: r.code, ...cb.show(r.code, r.name), reform: r.reform, place: r.place, result: r.result, result_label: REFORM_RESULT[r.result],
+    kind: r.kind, id: Number(r.id), code: r.code, ...cb.show(r.code, r.name), reform: r.reform, place: r.place, period: r.period, result: r.result, result_label: REFORM_RESULT[r.result],
     evidence: (r.files ?? []).length, observation: r.observation, submitted_at: iso(r.submitted_at), reviewed_at: iso(r.reviewed_at), reviewed_by: r.reviewed_by,
     days_to_verify: Math.max(0, Math.round((Date.parse(iso(r.reviewed_at) ?? '') - Date.parse(iso(r.submitted_at) ?? '')) / 86400000)),
   }));
@@ -126,7 +126,7 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
   app.get('/api/reports/verified-compliances.csv', async (req, reply) => {
     guard(req.user!);
     const v = await verified(q);
-    const rows = v.reports.map((r) => [r.kind === 'project' ? 'Project' : 'Work stretch', r.reform, r.show, r.name, r.place, r.result_label, r.evidence, r.observation ? 'Yes' : 'No',
+    const rows = v.reports.map((r) => [r.kind === 'project' ? 'Project' : 'Work stretch', r.reform, r.show, r.name, r.kind === 'work' && r.period ? `${r.place}, ${r.period}` : r.place, r.result_label, r.evidence, r.observation ? 'Yes' : 'No',
       r.submitted_at?.slice(0, 10), r.reviewed_at?.slice(0, 10), r.reviewed_by ?? '', r.days_to_verify]);
     await audit(db, req.user!.id, 'report_downloaded', { report: 'verified-compliances' });
     return send(reply, 'Verified_compliances', csv(['Reported for', 'Reform code', 'Indicator code', 'Indicator', 'Period / stretch', 'Verified result', 'Evidence files', 'PDMC observations',

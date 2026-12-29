@@ -7,14 +7,14 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { GATES, indiaDate, partsAsked, periodByParts, REFORMS, REPORT_STATUS, reformPeriods, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus } from 'shared';
+import { GATES, indiaDate, periodRange, REFORMS, REPORT_STATUS, reformPeriods, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus } from 'shared';
 import { HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
 import { has } from './perms.ts';
 import { cur } from './ulbctx.ts';
 import { workSummary } from './workind.ts';
-import { combined, findingOf, liveIndicators, partsBody, readParts } from './combined.ts';
+import { combined, findingOf, liveIndicators, partsBody, projectAsk, readParts, type Combined, type LiveIndicator } from './combined.ts';
 import { openAction } from './actions.ts';
 import { evidenceChecks } from './evidence.ts';
 const U = () => Number(cur());
@@ -31,8 +31,9 @@ interface RepRow {
   id: string; indicator: string; period: string; result: string; achieved: unknown; out_of: unknown; note: string; files: { id: string; name: string; kind: string }[];
   status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown; parts: PartRecord[]; suggested: ReformResult | null;
 }
-/** The periods of an indicator: a gated one is reported once at each gate. */
-const periodsOf = (show: string, freq: Parameters<typeof reformPeriods>[0], today: string) => GATES[show]?.map(({ key, label }) => ({ key, label })) ?? reformPeriods(freq, today);
+/** The periods of an indicator: a gated one is reported once at each gate; one that was reported on the stretches before starts at the change-over. */
+const periodsOf = (i: LiveIndicator, cb: Combined, today: string) => GATES[i.show]?.map(({ key, label }) => ({ key, label }))
+  ?? reformPeriods(i.freq, today).filter((p) => i.cycle !== 'project' || (periodRange(p.key)?.from ?? '') >= cb.from!);
 
 export async function reformState(q: Q, u: SessionUser | null, today = indiaDate()) {
   const reps = await q<RepRow>(`SELECT * FROM reform_reports WHERE ulb_id = ${U()} ORDER BY id DESC`);
@@ -63,19 +64,21 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
   const work = await workSummary(q);
   const reforms = REFORMS.map((rf) => {
     const indicators = INDICATORS.filter((i) => i.reform === rf.code).map((ind) => {
-      const own = periodsOf(ind.show, ind.freq, today).map((p) => {
+      const reps = [...latest.values()].filter((r) => r.indicator === ind.code);
+      const own = periodsOf(ind, cb, today).map((p) => {
         const r = latest.get(`${ind.code}|${p.key}`);
-        const status: PeriodStatus = r ? r.status : 'not_reported';
+        const { due, ask } = projectAsk(ind, p.key, cb, reps, today);
+        const status: PeriodStatus = r ? r.status : due ? 'not_reported' : 'not_due';
         return { ...p, code: ind.code, period: p.key, status, status_label: REPORT_STATUS[status].label, report: r ? shape(r) : null, can_report: canReport && (status === 'not_reported' || status === 'returned'),
-          /** the parts to answer; none before the change-over */ ask: periodByParts(p.key, cb.from, today) ? partsAsked(ind.show, ind.parts, { period: p.key }) : [] };
+          /** the parts to answer; none before the change-over */ ask };
       });
       // reports made under an indicator that is now part of this one
       const before = [...latest.values()].filter((r) => ind.folded.includes(r.indicator)).sort((a, b) => b.period.localeCompare(a.period)).map((r) => ({
         key: `${r.indicator}|${r.period}`, label: `${r.period ? `${r.period}, ` : ''}earlier ${r.indicator}`, code: r.indicator, period: r.period, status: r.status as PeriodStatus, status_label: REPORT_STATUS[r.status].label,
-        report: shape(r), can_report: canReport && r.status === 'returned', ask: [] as ReturnType<typeof partsAsked> }));
+        report: shape(r), can_report: canReport && r.status === 'returned', ask: [] as IndicatorPart[] }));
       const periods = [...own, ...before];
       // the indicator's headline: the newest period that has a report, otherwise the newest period
-      const head = periods.find((p) => p.report) ?? (GATES[ind.show] ? own[own.length - 1] : periods[0]);
+      const head = periods.find((p) => p.report) ?? (GATES[ind.show] ? own[own.length - 1] : own.find((p) => p.status === 'not_reported' && p.ask.length) ?? periods[0]);
       const { parts: _parts, ...rest } = ind;
       return { ...rest, periods, status: head.status, status_label: head.status_label, head_key: head.key, head_period: head.label, result: head.report?.result ?? null };
     });
@@ -92,6 +95,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
         reviewed: count((s) => s === 'reviewed'),
         returned: count((s) => s === 'returned'),
         not_reported: count((s) => s === 'not_reported'),
+        not_due: count((s) => s === 'not_due'),
       },
     };
   });
@@ -111,6 +115,13 @@ export async function reformTasks(q: Q, u: SessionUser) {
     } else if (p.status === 'returned' && p.can_report) {
       tasks.push({ kind: 'reform', tone: 'bad', title: `Report again: ${what}`, detail: 'Returned to the PIU', due: null, link: { type: 'reform', code: ind.code, period: p.key } });
     }
+  }
+  // from the change-over: the last period that ended without its report (an older one is not asked for again)
+  const today = indiaDate();
+  for (const rf of st.reforms) for (const ind of rf.indicators) {
+    const p = ind.periods.find((x) => x.code === ind.code && (periodRange(x.period)?.to ?? today) < today);
+    if (p?.status === 'not_reported' && p.ask.length && p.can_report)
+      tasks.push({ kind: 'reform', tone: 'due', title: `Report: ${ind.show} ${ind.name}, ${p.label}`, detail: `${rf.code} ${rf.title} · the period has ended`, due: null, link: { type: 'reform', code: ind.code, period: p.key } });
   }
   return tasks;
 }
@@ -148,13 +159,16 @@ export function registerReforms(app: FastifyInstance, db: Db) {
     // an indicator folded into another one takes no new report; one that was returned can still be put right
     const ind = live.find((i) => i.code === code), folded = !ind && live.some((i) => i.folded.includes(code));
     if (!ind && !folded) throw new HttpError(404, 'Indicator not found.');
-    if (ind && !periodsOf(ind.show, ind.freq, today).some((p) => p.key === b.period)) throw new HttpError(400, 'That period cannot be reported.');
+    if (ind && !periodsOf(ind, cb, today).some((p) => p.key === b.period)) throw new HttpError(400, 'That period cannot be reported.');
     if (b.result === 'na' && !b.note) throw new HttpError(400, 'Say why it does not apply.');
     if ((b.result === 'partial' || b.result === 'fail') && !b.note) throw new HttpError(400, 'Say what is not met yet.');
     if (b.result !== 'na' && !b.files.length) throw new HttpError(400, 'Attach the evidence (a document or photo).');
     if (b.achieved !== null && b.out_of !== null && b.achieved > b.out_of) throw new HttpError(400, 'The number achieved is more than the number it is out of.');
     if ((b.achieved === null) !== (b.out_of === null)) throw new HttpError(400, 'Enter both numbers (achieved and out of), or neither.');
-    const { parts, suggested } = readParts(ind && periodByParts(b.period, cb.from, today) ? partsAsked(ind.show, ind.parts, { period: b.period }) : [], b.parts, b.result, b.note);
+    const reps = await q<{ period: string; status: string; parts: PartRecord[] }>(`SELECT DISTINCT ON (period) period, status, parts FROM reform_reports WHERE ulb_id = ${U()} AND indicator = $1 ORDER BY period, id DESC`, [code]);
+    const { due, ask } = ind ? projectAsk(ind, b.period, cb, reps, today) : { due: true, ask: [] };
+    if (!due && !reps.some((r) => r.period === b.period)) throw new HttpError(409, 'Nothing is due on this indicator for that period.');
+    const { parts, suggested } = readParts(ask, b.parts, b.result, b.note);
     return db.tx(async (t) => {
       const prev = await t<{ status: string }>(`SELECT status FROM reform_reports WHERE ulb_id = ${U()} AND indicator = $1 AND period = $2 ORDER BY id DESC LIMIT 1 FOR UPDATE`, [code, b.period]);
       if (folded && prev[0]?.status !== 'returned') throw new HttpError(409, `This is now reported as ${cb.show(code).show}.`);
@@ -194,7 +208,7 @@ export function registerReforms(app: FastifyInstance, db: Db) {
       await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, b.note, u.id]);
       // an approved Not complied / Partially complied finding gets a corrective action
       if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
-        const [ind] = await t<{ id: string; reform: string; critical: boolean }>(`SELECT id, reform, critical FROM indicator_master WHERE ulb_id = ${U()} AND kind = 'project' AND code = $1`, [r.indicator]);
+        const [ind] = await t<{ id: string; reform: string; critical: boolean }>(`SELECT id, reform, critical FROM indicator_master WHERE ulb_id = ${U()} AND code = $1 ORDER BY kind, active DESC, id LIMIT 1`, [r.indicator]);
         if (ind) await openAction(t, { source: 'project', report_id: Number(r.id), reform: ind.reform, indicator: r.indicator, indicator_id: Number(ind.id), stretch_code: null, period: r.period, result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
       }
       return { ok: true, status: next.to };

@@ -17,19 +17,21 @@ import { TimedStrip } from './Timed.tsx';
 import { ICode, MonthlySummary, PartsView } from './Parts.tsx';
 import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
 
+export const fmtMonth = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const n0 = (n: number) => n.toLocaleString('en-IN');
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
-interface Rep { parts?: PartRecord[]; suggested?: ReformResult | null; id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
+interface Rep { parts?: PartRecord[]; suggested?: ReformResult | null; id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; period: string; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; show: string; was: string; parts: IndicatorPart[]; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
-interface Due extends Ind { status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
+interface Month { key: string; label: string; period: string; status: PeriodStatus; status_label: string; report: Rep | null; ask: IndicatorPart[]; can_report: boolean }
+interface Due extends Ind { cycle: '' | 'monthly' | 'project'; /** a monthly indicator's months, newest first */ months: Month[] | null; status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
 interface Move { id: number; on: string; from_no: number | null; to_no: number; note: string; at: string; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null }
 interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; timed: TimedItem[]; moves: Move[]; can: { set_stage: boolean; report: boolean; explain: boolean } }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
 const SHORT = ['PIU', 'PMU', 'Comm.', 'PDMC'];
-const STEP_AT: Record<PeriodStatus, number> = { not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
+const STEP_AT: Record<PeriodStatus, number> = { not_due: -1, not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
 function Dots({ status }: { status: PeriodStatus }) {
   const k = STEP_AT[status];
   return (
@@ -51,11 +53,13 @@ export function WorkTab({ code, onChanged }: { code: string; onChanged: () => vo
   const done = () => { setTick((t) => t + 1); onChanged(); };
   const stage = w.stages.find((s) => s.no === w.stage_no);
   const sel = [...w.due, ...w.earlier].find((d) => d.id === open);
-  const regular = w.due.filter((d) => !w.stages.find((s) => s.no === d.stage_no)?.throughout);
-  const through = w.due.filter((d) => w.stages.find((s) => s.no === d.stage_no)?.throughout);
+  const monthly = w.due.filter((d) => d.months);
+  const regular = w.due.filter((d) => !d.months && !w.stages.find((s) => s.no === d.stage_no)?.throughout);
+  const through = w.due.filter((d) => !d.months && w.stages.find((s) => s.no === d.stage_no)?.throughout);
   return (
     <div className="wk">
       <StageBox w={w} onDone={done} />
+      {monthly.length > 0 && <><h4 className="wk-h">Every month <span className="muted small">· while work is open here</span></h4><IndList rows={monthly} onOpen={setOpen} /></>}
       <h4 className="wk-h">Due at this stage <span className="muted small">· {stage?.label ?? `Stage ${w.stage_no}`}</span></h4>
       {!regular.length && <p className="muted small">No work indicator is checked at this stage.</p>}
       <IndList rows={regular} onOpen={setOpen} />
@@ -159,24 +163,32 @@ function SkipFlag({ code, m, canExplain, onDone }: { code: string; m: Move; canE
 function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: Due; stages: Stage[]; onClose: () => void; onDone: () => void }) {
   const [reporting, setReporting] = useState(false);
   const [pick, setPick] = useState<number | null>(ind.report?.id ?? null);
-  const r = ind.history.find((h) => h.id === pick) ?? ind.report;
+  const [mk, setMk] = useState(ind.months?.find((m) => (ind.report ? m.report?.id === ind.report.id : m.status === ind.status))?.key ?? ind.months?.[0]?.key ?? '');
+  const month = ind.months?.find((m) => m.key === mk) ?? null;
+  const r = month ? month.report : ind.history.find((h) => h.id === pick) ?? ind.report;
+  const canReport = month ? month.can_report : ind.can_report, status = month ? month.status : ind.status;
   const st = stages.find((s) => s.no === ind.stage_no);
   return (
     <Modal size="large" title={<>{ind.show} · {ind.name}</>} onClose={onClose}>
       <div className="rf-det">
-        <div className="muted small">{ind.reform}{ind.was && ` · earlier ${ind.was}`} · checked at stage {ind.stage_no} · {st?.label} · work stretch {code}</div>
+        <div className="muted small">{ind.reform}{ind.was && ` · earlier ${ind.was}`} · {month ? 'reported every month while work is open' : `checked at stage ${ind.stage_no} · ${st?.label}`} · work stretch {code}</div>
         <div className="rf-rule"><span>What is checked at this stage</span><p>{ind.checked || '—'}</p></div>
         <details><summary className="small">Pass rule, how it is measured, where it is recorded</summary>
           <div className="rf-rule"><span>Pass rule</span><p>{ind.rule || '—'}</p></div>
           <div className="rf-rule"><span>How it is measured</span><p>{ind.measure || '—'}</p></div>
           <div className="rf-rule"><span>Recorded in</span><p>{ind.recorded_in || '—'}</p></div>
         </details>
-        {ind.history.length > 1 && (
+        {ind.months && (
+          <div className="pc-periods">
+            {ind.months.map((m) => <button key={m.key} className={`pc-per ${m.key === mk ? 'on' : ''}`} aria-pressed={m.key === mk} onClick={() => { setMk(m.key); setReporting(false); }}><span>{m.label}</span><i className={`dotk ${REPORT_STATUS[m.status].tone}`} title={m.status_label} /></button>)}
+          </div>
+        )}
+        {!ind.months && ind.history.length > 1 && (
           <div className="pc-periods">
             {ind.history.map((h, i) => <button key={h.id} className={`pc-per ${h.id === r?.id ? 'on' : ''}`} onClick={() => setPick(h.id)}><span>{i === 0 ? 'Latest' : fmtTime(h.submitted_at)}</span><i className={`dotk ${REPORT_STATUS[h.status].tone}`} /></button>)}
           </div>
         )}
-        <div className="rf-status"><span className={chip(r ? r.status : 'not_reported')}>{r ? r.status_label : 'Not reported'}</span></div>
+        <div className="rf-status">{month && <b>{month.label} </b>}<span className={chip(r ? r.status : status)}>{r ? r.status_label : REPORT_STATUS[status].label}</span></div>
         <Track report={r ?? null} />
         {r && (
           <div className="pc-rec">
@@ -187,11 +199,11 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
         )}
         {r && <PartsView parts={r.parts} suggested={r.suggested} result={r.result} />}
         {r && <ChecksBox checks={r.checks} />}
-        {r?.can_act && r.id === ind.report?.id && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
+        {r?.can_act && (month || r.id === ind.report?.id) && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
-        {ind.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{ind.status === 'returned' ? 'Report again' : ind.status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
-        {reporting && <ReportForm code={ind.code} ask={ind.parts} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
-        {!r && !ind.can_report && <p className="muted small">Not reported yet. The PIU Officer of this area reports it.</p>}
+        {canReport && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{status === 'returned' ? 'Report again' : month ? `Report ${month.label}` : status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
+        {reporting && <ReportForm key={mk} code={ind.code} ask={month ? month.ask : ind.parts} month={month?.key} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
+        {!r && !canReport && <p className="muted small">Not reported yet. The PIU Officer of this area reports it.</p>}
       </div>
     </Modal>
   );
@@ -299,7 +311,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
                 <td>{r.stage_no}</td>
                 <td><span className={resChip(r.result)} title={REFORM_RESULT[r.result]}>{RESULT_SHORT[r.result]}</span> <FlagChip n={r.flags} /></td>
                 <td><Dots status={r.status} /><div><span className={chip(r.status)}>{r.status_label}</span></div></td>
-                <td className="small">{fmtTime(r.submitted_at)}</td>
+                <td className="small">{r.period && <div><b>For {fmtMonth(r.period)}</b></div>}{fmtTime(r.submitted_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -344,7 +356,7 @@ export function WorkSummary({ onOpen, onStretch }: { onOpen: (f: WorkFilter) => 
             return (
               <tr key={c} onClick={() => onOpen({ indicator: c })} className="click">
                 <td><ICode i={at[0]} /> {at[0].name}</td>
-                <td className="small">{at.map((i) => i.stage_no).join(', ')}</td>
+                <td className="small">{at[0].monthly ? 'Every month' : at.map((i) => i.stage_no).join(', ')}</td>
                 <td className="wk-num">{s('due').toLocaleString('en-IN')}</td>
                 <td className="wk-num">{s('to_report').toLocaleString('en-IN')}</td>
                 <td className="wk-num">{s('submitted') + s('checked_n') + s('approved')}</td>

@@ -12,7 +12,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { indiaDate, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus, type Role, type WorkStage } from 'shared';
+import { addDays, indiaDate, periodRange, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
@@ -21,7 +21,7 @@ import { cur } from './ulbctx.ts';
 import { openAction } from './actions.ts';
 import { evidenceChecks } from './evidence.ts';
 import { closeStageClocks, timedItems } from './timed.ts';
-import { combined, findingOf, liveIndicators, partsBody, readParts } from './combined.ts';
+import { combined, findingOf, liveIndicators, openRow, partsBody, readParts, stretchMonths, type LiveIndicator, type StretchMonth } from './combined.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -70,7 +70,7 @@ const SUGGEST: Record<string, number> = Object.fromEntries(STAGES.map((s, i) => 
 // ---------------- reports ----------------
 interface RepRow {
   id: string; stretch_code: string; indicator_id: string; result: string; note: string; files: { id: string; name: string; kind: string }[];
-  status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown; parts: PartRecord[]; suggested: ReformResult | null;
+  status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown; parts: PartRecord[]; suggested: ReformResult | null; period: string;
 }
 interface StepRow { report_id: string; step: string; note: string; by_user: string; by_name: string | null; by_role: string | null; at: unknown }
 
@@ -90,7 +90,7 @@ function shape(r: RepRow, steps: StepRow[], u: SessionUser | null, checks: Evide
   const allowed = !!u && !!next && has(u, next.action);
   return {
     id: Number(r.id), indicator_id: Number(r.indicator_id), result: r.result, note: r.note, files: r.files, status: r.status, status_label: REPORT_STATUS[r.status].label,
-    parts: r.parts ?? [], suggested: r.suggested, observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
+    parts: r.parts ?? [], suggested: r.suggested, period: r.period, observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
     can_act: allowed && !tookPart,
     blocked_reason: allowed && tookPart ? 'You took an earlier step on this report; another person must take this one.' : '',
     checks, flags: checks.filter((c) => !c.ok).length,
@@ -109,15 +109,22 @@ async function openSkips(q: Q) {
   return rows.map((r) => ({ ...r, id: Number(r.id), at: iso(r.at) }));
 }
 
+/** For the rows of a monthly indicator: the day the stretch first reached one of its stages (null when that was not recorded). */
+async function openedDays(q: Q, code: string) {
+  const moves = await q<{ to_no: number; on: string }>(`SELECT to_no, to_char(coalesce(on_date, (at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS on FROM stage_moves WHERE ulb_id = ${U()} AND stretch_code = $1 ORDER BY id`, [code]);
+  return (rows: Pick<Indicator, 'stage_no'>[]) => { const from = Math.min(...rows.map((r) => r.stage_no ?? 0)); return moves.find((m) => Number(m.to_no) >= from)?.on ?? null; };
+}
+
 /** The work-indicator panel of one stretch: its work stage, the indicators due now, and every report made on it. */
 export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const st = await loadStretch(q, code);
   const stages = await stagesOf(q, true);
-  const inds = await liveIndicators(q, 'work', true);
+  const cb = await combined(q);
+  const inds = await liveIndicators(q, 'work', true, cb, true);
   const stageNo = (st as unknown as { work_stage: number | null }).work_stage ?? firstStage(stages);
   const reps = await q<RepRow>(`SELECT * FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 ORDER BY id DESC`, [code]);
   const steps = await stepsFor(q, reps.map((r) => r.id));
-  const ck = await evidenceChecks(q, reps.map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, submitted_at: r.submitted_at })));
+  const ck = await evidenceChecks(q, reps.map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, period: r.period, submitted_at: r.submitted_at })));
   const shaped = reps.map((r) => shape(r, steps.get(String(r.id)) ?? [], u, ck.get(`w${r.id}`)));
   const latest = new Map<number, (typeof shaped)[number]>();
   for (const r of shaped) if (!latest.has(r.indicator_id)) latest.set(r.indicator_id, r);
@@ -127,16 +134,31 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
     const r = latest.get(i.id) ?? null;
     const status: PeriodStatus = r ? r.status : 'not_reported';
     return {
-      ...i, status, status_label: REPORT_STATUS[status].label, report: r,
+      ...i, status, status_label: REPORT_STATUS[status].label, report: r, months: null as (Omit<StretchMonth<(typeof shaped)[number]>, 'may_report'> & { can_report: boolean })[] | null,
       history: shaped.filter((x) => x.indicator_id === i.id),
       // a new report when none is going through the chain (a reviewed check may be reported again, e.g. the next weekly check)
-      can_report: canReport && i.active && !IN_CHAIN.includes(status as ReportStatus),
+      // one now reported for the whole project takes no new report here; a returned one can still be put right
+      can_report: canReport && i.active && !IN_CHAIN.includes(status as ReportStatus) && (i.cycle !== 'project' || status === 'returned'),
     };
   };
-  const due = inds.filter((i) => i.active && dueAt(i, stageNo, stages)).map(row);
+  // monthly indicators: one row for the indicator, with its months
+  const openedOn = await openedDays(q, code);
+  const monthly = [...new Set(inds.filter((i) => i.cycle === 'monthly').map((i) => i.code))].map((c) => {
+    const rows = inds.filter((i) => i.code === c);
+    const months = stretchMonths(rows, shaped, stageNo, stages, openedOn(rows), cb, indiaDate()).map(({ may_report, ...m }) => ({ ...m, can_report: canReport && may_report }));
+    const open = openRow(rows.filter((i) => i.active), stageNo, stages);
+    // what needs someone first: a returned month, one waiting for this person, otherwise the newest
+    const head = months.find((m) => m.status === 'returned') ?? months.find((m) => m.report?.can_act) ?? months[0];
+    if (!head) return null;
+    return { open: !!open && head.status !== 'not_due', row: { ...row(open ?? rows.find((i) => i.id === head.indicator_id)!), status: head.status, status_label: `${head.label}: ${head.status_label}`, report: head.report, history: shaped.filter((x) => rows.some((i) => i.id === x.indicator_id)),
+      months, can_report: months.some((m) => m.can_report) } };
+  }).filter((x) => x !== null);
+  const staged = inds.filter((i) => i.cycle !== 'monthly');
+  const due = [...staged.filter((i) => i.active && i.cycle === '' && dueAt(i, stageNo, stages)).map(row), ...monthly.filter((m) => m.open).map((m) => m.row)].sort((a, b) => a.show.localeCompare(b.show) || (a.stage_no ?? 0) - (b.stage_no ?? 0));
   const dueIds = new Set(due.map((d) => d.id));
   // indicators of other stages that already have reports on this stretch
-  const earlier = inds.filter((i) => !dueIds.has(i.id) && latest.has(i.id)).map((i) => ({ ...row(i), can_report: false }));
+  const earlier = [...staged.filter((i) => !dueIds.has(i.id) && latest.has(i.id)).map((i) => { const r = row(i); return { ...r, can_report: i.cycle === 'project' && r.can_report }; }),
+    ...monthly.filter((m) => !m.open && m.row.report).map((m) => m.row)];
   const moves = await q<{ id: string; on: string; from_no: number | null; to_no: number; note: string; at: unknown; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null; explained_at: unknown }>(
     `SELECT m.id, m.from_no, m.to_no, m.note, m.at, to_char(coalesce(m.on_date, (m.at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS on, us.name AS by_name, m.skipped, m.explanation, ex.name AS explained_by_name, m.explained_at
      FROM stage_moves m LEFT JOIN users us ON us.id = m.by_user LEFT JOIN users ex ON ex.id = m.explained_by
@@ -158,29 +180,67 @@ export async function workSummary(q: Q) {
   const nAt = new Map(perStage.map((r) => [Number(r.work_stage), Number(r.n)]));
   const started = perStage.filter((r) => Number(r.work_stage) > first).reduce((a, r) => a + Number(r.n), 0);
   // the newest report of each stretch for each indicator, with the stretch's current work stage
-  const latest = await q<{ indicator_id: string; status: ReportStatus; result: string; work_stage: number }>(
-    `SELECT DISTINCT ON (r.stretch_code, r.indicator_id) r.indicator_id, r.status, r.result, coalesce(s.work_stage, ${first}) AS work_stage
+  const all = await q<{ id: string; stretch_code: string; period: string; indicator_id: string; status: ReportStatus; result: string; work_stage: number }>(
+    `SELECT DISTINCT ON (r.stretch_code, r.indicator_id, r.period) r.id, r.stretch_code, r.period, r.indicator_id, r.status, r.result, coalesce(s.work_stage, ${first}) AS work_stage
      FROM work_reports r JOIN stretches s ON s.code = r.stretch_code AND s.ulb_id = r.ulb_id AND s.deleted_at IS NULL AND NOT s.hidden
-     WHERE r.ulb_id = ${U()} ORDER BY r.stretch_code, r.indicator_id, r.id DESC`);
-  return inds.map((i) => {
+     WHERE r.ulb_id = ${U()} ORDER BY r.stretch_code, r.indicator_id, r.period, r.id DESC`);
+  /** the newest of each group */
+  const newest = <T extends { id: string }>(rows: T[], key: (r: T) => string) => { const m = new Map<string, T>(); for (const r of rows) { const o = m.get(key(r)); if (!o || Number(r.id) > Number(o.id)) m.set(key(r), r); } return [...m.values()]; };
+  const latest = newest(all, (r) => `${r.stretch_code}|${r.indicator_id}`);
+  const month = indiaDate().slice(0, 7);
+  // a monthly indicator is one row: due now = the stretches where its work is open, to report = those without this month's report;
+  // results are the newest approved one of each stretch
+  const monthlyRow = (rows: LiveIndicator[]) => {
+    const i = rows[0], ids = new Set(rows.map((r) => r.id));
+    const mine = all.filter((l) => ids.has(Number(l.indicator_id)));
+    const open = (no: number) => !!openRow(rows, no, stages);
+    const due = perStage.filter((r) => open(Number(r.work_stage))).reduce((a, r) => a + Number(r.n), 0);
+    const now = new Set(mine.filter((l) => l.period === month && l.status !== 'returned' && open(Number(l.work_stage))).map((l) => l.stretch_code));
+    const c = (s: ReportStatus) => mine.filter((l) => l.status === s).length;
+    const results = newest(mine.filter((l) => l.status === 'approved' || l.status === 'reviewed'), (l) => l.stretch_code);
+    const n = (r: ReformResult) => results.filter((l) => l.result === r).length;
+    return { id: i.id, code: i.code, show: i.show, was: i.was, reform: i.reform, stage_no: i.stage_no, stage_label: 'Every month while work is open', monthly: true, name: i.name, checked: i.checked, due, to_report: Math.max(0, due - now.size),
+      submitted: c('submitted'), checked_n: c('checked'), approved: c('approved'), reviewed: c('reviewed'), returned: c('returned'), complied: n('pass'), partial: n('partial'), not_complied: n('fail') };
+  };
+  return inds.flatMap((i) => {
+    if (i.cycle === 'monthly') { const rows = inds.filter((x) => x.code === i.code); return rows[0].id === i.id ? [monthlyRow(rows)] : []; }
     const st = stages.find((s) => s.no === i.stage_no);
     const due = st?.throughout ? started : nAt.get(i.stage_no ?? -1) ?? 0;
     const mine = latest.filter((l) => Number(l.indicator_id) === i.id);
     const c = (f: (l: (typeof mine)[number]) => boolean) => mine.filter(f).length;
     const reportedNow = c((l) => l.status !== 'returned' && dueAt(i, Number(l.work_stage), stages));
-    return {
-      id: i.id, code: i.code, show: i.show, was: i.was, reform: i.reform, stage_no: i.stage_no, stage_label: st?.label ?? '', name: i.name, checked: i.checked,
+    return [{
+      id: i.id, code: i.code, show: i.show, was: i.was, reform: i.reform, stage_no: i.stage_no, stage_label: st?.label ?? '', monthly: false, name: i.name, checked: i.checked,
       due, to_report: Math.max(0, due - reportedNow),
       submitted: c((l) => l.status === 'submitted'), checked_n: c((l) => l.status === 'checked'), approved: c((l) => l.status === 'approved'),
       reviewed: c((l) => l.status === 'reviewed'), returned: c((l) => l.status === 'returned'),
       complied: c((l) => l.result === 'pass' && (l.status === 'approved' || l.status === 'reviewed')),
       partial: c((l) => l.result === 'partial' && (l.status === 'approved' || l.status === 'reviewed')),
       not_complied: c((l) => l.result === 'fail' && (l.status === 'approved' || l.status === 'reviewed')),
-    };
+    }];
   });
 }
 
 /** My-tasks entries: one line per step waiting for this person, and one for returned reports (counts, not every stretch). */
+/** The monthly indicators with stretches whose work is open and that have no report for the month that ended last. */
+async function monthMissing(q: Q) {
+  const cb = await combined(q), last = addDays(`${indiaDate().slice(0, 7)}-01`, -1).slice(0, 7), end = periodRange(last)!.to;
+  if (!cb.on || `${last}-01` < cb.from!) return [];
+  const inds = (await liveIndicators(q, 'work', false, cb)).filter((i) => i.cycle === 'monthly');
+  const stages = await stagesOf(q);
+  const st = await q<{ code: string; work_stage: number }>(`SELECT code, work_stage FROM stretches WHERE ulb_id = ${U()} AND deleted_at IS NULL AND NOT hidden ORDER BY code`);
+  const moves = await q<{ stretch_code: string; to_no: number; on: string }>(`SELECT stretch_code, to_no, to_char(coalesce(on_date, (at AT TIME ZONE 'Asia/Kolkata')::date), 'YYYY-MM-DD') AS on FROM stage_moves WHERE ulb_id = ${U()} ORDER BY id`);
+  const reported = await q<{ stretch_code: string; indicator_id: string }>(`SELECT DISTINCT stretch_code, indicator_id FROM work_reports WHERE ulb_id = ${U()} AND period = $1`, [last]);
+  return [...new Set(inds.map((i) => i.code))].map((code) => {
+    const rows = inds.filter((i) => i.code === code), from = Math.min(...rows.map((r) => r.stage_no ?? 0));
+    const done = new Set(reported.filter((r) => rows.some((i) => i.id === Number(r.indicator_id))).map((r) => r.stretch_code));
+    const opened = new Map<string, string>();
+    for (const m of moves) if (Number(m.to_no) >= from && !opened.has(m.stretch_code)) opened.set(m.stretch_code, m.on);
+    return { code, show: rows[0].show, name: rows[0].name, label: new Date(`${last}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
+      stretches: st.filter((s) => !done.has(s.code) && openRow(rows, Number(s.work_stage), stages) && (opened.get(s.code) ?? end) <= end).map((s) => s.code) };
+  }).filter((m) => m.stretches.length);
+}
+
 export async function workTasks(q: Q, u: SessionUser) {
   const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const steps: [ReportStatus, string][] = [['submitted', 'Super-check'], ['checked', 'Approve'], ['approved', 'Review']];
@@ -200,17 +260,22 @@ export async function workTasks(q: Q, u: SessionUser) {
   }
   if (has(u, 'reform.report')) {
     const [r] = await q<{ n: string }>(
-      `SELECT count(*) AS n FROM (SELECT DISTINCT ON (stretch_code, indicator_id) status FROM work_reports WHERE ulb_id = ${U()}
-         ORDER BY stretch_code, indicator_id, id DESC) x WHERE status = 'returned'`);
+      `SELECT count(*) AS n FROM (SELECT DISTINCT ON (stretch_code, indicator_id, period) status FROM work_reports WHERE ulb_id = ${U()}
+         ORDER BY stretch_code, indicator_id, period, id DESC) x WHERE status = 'returned'`);
     const n = Number(r.n);
     if (n) tasks.push({ kind: 'work', tone: 'bad', title: `Report again: ${n} work-indicator report${n === 1 ? '' : 's'} returned`, detail: 'Returned to the PIU', due: null, link: { type: 'work', status: 'returned' } });
+    for (const m of await monthMissing(q)) {
+      const c = m.stretches;
+      tasks.push({ kind: 'work', tone: 'due', title: `Report ${m.show} ${m.name} for ${m.label}: ${c.length} work stretch${c.length === 1 ? '' : 'es'}`, detail: `${c.slice(0, 5).join(', ')}${c.length > 5 ? ` and ${c.length - 5} more` : ''} · the month has ended`, due: null, link: { type: 'work', indicator: m.code } });
+    }
   }
   return tasks;
 }
 
 // ---------------- schemas ----------------
 const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.string().max(200).default(''), kind: z.enum(['photo', 'document']) });
-const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]), parts: partsBody });
+const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]), parts: partsBody,
+  /** the month of a monthly indicator (this month if left out), or the key of an earlier check that was returned */ period: z.string().max(30).default('') });
 const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
 const manyBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), note: z.string().trim().max(2000).default('') });
 const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default(''), explanation: z.string().trim().max(1000).default(''),
@@ -365,18 +430,30 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
       const st = await loadStretch(t, code, true);
       if (!has(u, 'reform.report')) throw new HttpError(403, 'The PIU Officer reports work indicators.');
       if (!inArea(u, st)) throw new HttpError(403, 'This stretch is outside your area.');
-      const [ind] = await liveIndicators(t, 'work').then((x) => x.filter((i) => i.id === Number(req.params.id)));
+      const cb = await combined(t);
+      const live = await liveIndicators(t, 'work', false, cb, true);
+      const ind = live.find((i) => i.id === Number(req.params.id));
       if (!ind) throw new HttpError(404, 'Work indicator not found.');
       const stages = await stagesOf(t, true);
       const stageNo = (st as unknown as { work_stage: number | null }).work_stage ?? firstStage(stages);
-      if (!dueAt(ind, stageNo, stages)) throw new HttpError(400, 'This work indicator is not checked at the stretch\'s current work stage.');
-      const { parts, suggested } = readParts(ind.parts, b.parts, b.result, b.note);
-      const prev = await t<{ status: ReportStatus }>(`SELECT status FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 AND indicator_id = $2 ORDER BY id DESC LIMIT 1`, [code, ind.id]);
+      let target = ind.id, period = '', ask = ind.parts;
+      if (ind.cycle === 'monthly') {
+        const rows = live.filter((i) => i.code === ind.code);
+        const reps = (await t<RepRow>(`SELECT * FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 AND indicator_id = ANY($2::bigint[]) ORDER BY id DESC`, [code, rows.map((i) => i.id)])).map((r) => ({ ...r, id: Number(r.id), indicator_id: Number(r.indicator_id) }));
+        const m = stretchMonths(rows, reps, stageNo, stages, (await openedDays(t, code))(rows), cb, indiaDate()).find((x) => x.key === (b.period || indiaDate().slice(0, 7)));
+        if (!m || m.status === 'not_due') throw new HttpError(400, 'This work indicator is not due on the stretch for that month.');
+        if (!m.may_report) throw new HttpError(409, `A report on this is already made for ${m.label} (${m.status_label.toLowerCase()}).`);
+        ({ indicator_id: target, period, ask } = m);
+      } else if (b.period) throw new HttpError(400, 'This work indicator is reported by stage, not by month.');
+      else if (ind.cycle === '' && !dueAt(ind, stageNo, stages)) throw new HttpError(400, 'This work indicator is not checked at the stretch\'s current work stage.');
+      const { parts, suggested } = readParts(ask, b.parts, b.result, b.note);
+      const prev = await t<{ status: ReportStatus }>(`SELECT status FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 AND indicator_id = $2 AND ($3 = '' OR period = $3) ORDER BY id DESC LIMIT 1`, [code, target, period]);
+      if (ind.cycle === 'project' && prev[0]?.status !== 'returned') throw new HttpError(409, `${ind.show} is now reported once a month for the whole project (Reforms).`);
       if (prev[0] && IN_CHAIN.includes(prev[0].status)) throw new HttpError(409, `A report on this is already going through (${REPORT_STATUS[prev[0].status].label.toLowerCase()}).`);
       for (const f of b.files) if (!(await t(`SELECT 1 FROM files WHERE id = $1 AND ulb_id = ${U()}`, [f.id])).length) throw new HttpError(400, 'An attached file was not found. Attach it again.');
       const [r] = await t<{ id: string }>(
-        `INSERT INTO work_reports (ulb_id, stretch_code, indicator_id, result, note, files, submitted_by, parts, suggested) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7::jsonb,$8) RETURNING id`,
-        [code, ind.id, b.result, b.note, JSON.stringify(b.files), u.id, JSON.stringify(parts), suggested]);
+        `INSERT INTO work_reports (ulb_id, stretch_code, indicator_id, result, note, files, submitted_by, parts, suggested, period) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) RETURNING id`,
+        [code, target, b.result, b.note, JSON.stringify(b.files), u.id, JSON.stringify(parts), suggested, period]);
       await t('INSERT INTO work_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'submitted', b.note, u.id]);
       return { ok: true, id: Number(r.id) };
     });
@@ -384,7 +461,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- the chain ----------
   async function decide(t: Q, u: SessionUser, id: number, decision: 'forward' | 'return' | 'observation', note: string) {
-    const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string; parts: PartRecord[] }>(`SELECT id, status, result, note, stretch_code, indicator_id, parts FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
+    const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string; period: string; parts: PartRecord[] }>(`SELECT id, status, result, note, stretch_code, indicator_id, period, parts FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
     if (!r) throw new HttpError(404, 'Report not found.');
     const next = NEXT[r.status];
     if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
@@ -407,7 +484,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     // an approved Not complied / Partially complied finding gets a corrective action
     if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
       const [ind] = await t<{ code: string; reform: string; critical: boolean }>('SELECT code, reform, critical FROM indicator_master WHERE id = $1', [r.indicator_id]);
-      if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: '', result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
+      if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: r.period, result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
     }
     return next.to;
   }
@@ -439,8 +516,8 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     const where = [`r.ulb_id = ${U()}`];
     const args: unknown[] = [];
     const arg = (v: unknown) => { args.push(v); return `$${args.length}`; };
-    // the newest report for each stretch and indicator
-    const latestOnly = `r.id = (SELECT max(id) FROM work_reports x WHERE x.ulb_id = r.ulb_id AND x.stretch_code = r.stretch_code AND x.indicator_id = r.indicator_id)`;
+    // the newest report for each stretch and indicator (and month)
+    const latestOnly = `r.id = (SELECT max(id) FROM work_reports x WHERE x.ulb_id = r.ulb_id AND x.stretch_code = r.stretch_code AND x.indicator_id = r.indicator_id AND x.period = r.period)`;
     where.push(latestOnly);
     if (f.status && /^(submitted|checked|approved|reviewed|returned)$/.test(f.status)) where.push(`r.status = ${arg(f.status)}`);
     if (f.indicator) where.push(`i.code = ${arg(f.indicator)}`);
@@ -460,7 +537,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
        FROM work_reports r JOIN stretches s ON s.code = r.stretch_code AND s.ulb_id = r.ulb_id AND s.deleted_at IS NULL AND NOT s.hidden
        JOIN indicator_master i ON i.id = r.indicator_id WHERE ${where.join(' AND ')} ORDER BY r.id DESC LIMIT ${limit + 1}`, args);
     const steps = await stepsFor(q, rows.slice(0, limit).map((r) => r.id));
-    const ck = await evidenceChecks(q, rows.slice(0, limit).map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, submitted_at: r.submitted_at })));
+    const ck = await evidenceChecks(q, rows.slice(0, limit).map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, period: r.period, submitted_at: r.submitted_at })));
     const cb = await combined(q);
     return {
       more: rows.length > limit,

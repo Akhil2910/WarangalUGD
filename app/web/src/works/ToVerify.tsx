@@ -10,6 +10,7 @@ import { Icon } from '../ui.tsx';
 import { hLabel, people, workLine } from './Daily.tsx';
 import { ChecksBox, FlagChip } from './Reforms.tsx';
 import { PartsView } from './Parts.tsx';
+import { fmtMonth } from './WorkIndicators.tsx';
 import { useWide } from './SideNav.tsx';
 import { fmtDate, fmtTime } from './util.tsx';
 
@@ -57,9 +58,9 @@ const SOURCES: { kind: VKind; may: () => boolean; load: () => Promise<{ rows: VR
     })))) };
   } },
   { kind: 'work', may: () => allowedAny('reform.check', 'reform.approve', 'reform.review'), load: async () => {
-    const d = await api<{ more: boolean; reports: (ChainReport & { stretch_code: string; road_name: string | null; ward: number; admin_zone: string; code: string; show: string; name: string; reform: string })[] }>('/api/work-reports?mine=1&limit=500');
+    const d = await api<{ more: boolean; reports: (ChainReport & { stretch_code: string; road_name: string | null; ward: number; admin_zone: string; period: string; code: string; show: string; name: string; reform: string })[] }>('/api/work-reports?mine=1&limit=500');
     return { more: d.more, rows: d.reports.filter((r) => r.can_act).map((r): VRow => ({ key: `work${r.id}`, kind: 'work', id: String(r.id), title: `${r.show} ${r.name}`, place: `${r.stretch_code}${r.road_name ? ` · ${r.road_name}` : ''} · Ward ${r.ward}`, stretch: r.stretch_code,
-      ...fromChain(r), facts: facts(['Reform', r.reform]), url: `/api/work-reports/${r.id}/decide` })) };
+      ...fromChain(r), facts: facts(['Reform', r.reform], ['Month', r.period ? fmtMonth(r.period) : null]), url: `/api/work-reports/${r.id}/decide` })) };
   } },
   { kind: 'compliance', may: () => allowed('compliance.verify'), load: async () => {
     type R = { id: number; stretch_code: string; ward: number; item_name: string; category: string; unit: string; result: string; value: number | null; design_value: number | null; value_date: string | null; reference: string; reason: string; photos: string[]; documents: string[]; distance_m: number | null; recorded_at: string; recorded_by_name: string; can_verify: boolean };

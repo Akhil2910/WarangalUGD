@@ -15,15 +15,15 @@ interface Report {
 }
 interface Period { /** the indicator and period it is stored under (an earlier indicator's, for its reports) */ code: string; period: string; ask: IndicatorPart[]; key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
 interface Ind { code: string; show: string; was: string; head_key: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
-export interface WorkSum { id: number; code: string; show: string; was: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; complied: number; partial: number; not_complied: number }
-interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'complied' | 'partial' | 'not_complied' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
+export interface WorkSum { id: number; code: string; show: string; was: string; reform: string; stage_no: number; stage_label: string; monthly: boolean; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; complied: number; partial: number; not_complied: number }
+interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'complied' | 'partial' | 'not_complied' | 'waiting' | 'reviewed' | 'returned' | 'not_reported' | 'not_due', number> }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
 const pct = (a: number | null, b: number | null) => (a !== null && b ? `${Math.round((a / b) * 1000) / 10}%` : null);
 
 /** Where a report is in the chain: the step it waits at (0 PIU … 3 PDMC, 4 done). */
-const STEP_AT: Record<PeriodStatus, number> = { not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
+const STEP_AT: Record<PeriodStatus, number> = { not_due: -1, not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
 const SHORT = ['PIU', 'PMU', 'Comm.', 'PDMC'];
 type Stage = 'all' | 'mine' | 0 | 1 | 2 | 3 | 4;
 const STAGES: { key: 0 | 1 | 2 | 3 | 4; title: string; who: string }[] = [
@@ -46,15 +46,17 @@ function standing(r: Reform, mine: number): { tone: 'bad' | 'due' | 'wait' | 'ok
   if (mine) return { tone: 'due', label: `${mine} need your action` };
   const wChain = wsum(r.work, 'submitted') + wsum(r.work, 'checked_n') + wsum(r.work, 'approved');
   if (r.counts.waiting + wChain) return { tone: 'wait', label: `${r.counts.waiting + wChain} in approval` };
-  if (r.indicators.length && r.counts.reviewed === r.indicators.length) return { tone: 'ok', label: 'All reviewed' };
+  if (r.indicators.length && r.counts.not_due === r.indicators.length && !wsum(r.work, 'to_report')) return { tone: 'none', label: 'Nothing due yet' };
+  if (r.indicators.length && r.counts.reviewed + r.counts.not_due === r.indicators.length) return { tone: 'ok', label: 'All reviewed' };
   return { tone: 'due', label: 'To report' };
 }
 
 /** Share done: project indicators reviewed; for a reform with only work indicators, the share of due stretch checks reported. */
 function progress(r: Reform) {
-  if (r.indicators.length) return { v: r.counts.reviewed / r.indicators.length, label: `${r.counts.reviewed}/${r.indicators.length} reviewed` };
+  const now = r.indicators.length - r.counts.not_due;
+  if (now) return { v: r.counts.reviewed / now, label: `${r.counts.reviewed}/${now} reviewed` };
   const due = wsum(r.work, 'due');
-  if (!due) return { v: 0, label: r.work.length ? 'Nothing due yet' : '—' };
+  if (!due) return { v: 0, label: r.work.length || r.indicators.length ? 'Nothing due yet' : '—' };
   return { v: (due - wsum(r.work, 'to_report')) / due, label: `${n0(due - wsum(r.work, 'to_report'))}/${n0(due)} checks reported` };
 }
 
@@ -253,7 +255,7 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
           <button key={c} className="rf-wt-r" onClick={() => onOpen({ indicator: c })}>
             <span className="rf-wt-ind">
               <span><ICode i={at[0]} /> <b>{at[0].name}</b></span>
-              <span className="rf-wstages">{at.map((w) => <span key={w.id} className="rf-wst" title={w.checked}>{w.stage_no} · {w.stage_label}</span>)}</span>
+              <span className="rf-wstages">{at.map((w) => <span key={w.id} className="rf-wst" title={w.checked}>{w.monthly ? w.stage_label : `${w.stage_no} · ${w.stage_label}`}</span>)}</span>
             </span>
             <span data-l="Due now">{n0(s('due'))}</span>
             <span data-l="To report" className={s('to_report') ? 'due-t' : 'muted'}>{n0(s('to_report'))}</span>
@@ -299,7 +301,7 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {p.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{p.status === 'returned' ? 'Report again' : 'Report this indicator'}</button></div>}
         {reporting && <ReportForm key={p.key} code={p.code} period={p.period} ask={p.ask} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
-        {!r && !p.can_report && <p className="muted small">Not reported yet. The PIU Officer reports it.</p>}
+        {!r && !p.can_report && <p className="muted small">{p.status === 'not_due' ? 'Nothing is due on this indicator for this period (it starts later in the project, belongs to other months, or was already met).' : 'Not reported yet. The PIU Officer reports it.'}</p>}
       </div>
     </Modal>
   );
@@ -372,7 +374,7 @@ export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 's
 }
 
 /** The PIU's report: result, optional numbers (project indicators), a note and the evidence. */
-export function ReportForm({ code, period, ask = [], postUrl, numbers = true, onCancel, onDone }: { code: string; period?: string; /** the parts to answer, from the change-over on */ ask?: IndicatorPart[]; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
+export function ReportForm({ code, period, ask = [], postUrl, month, numbers = true, onCancel, onDone }: { code: string; period?: string; /** the parts to answer, from the change-over on */ ask?: IndicatorPart[]; postUrl?: string; /** the month of a monthly work indicator */ month?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
   const { gps } = useGps(true); // photos carry the device location, for the location check
   const [result, setResult] = useState<ReformResult | ''>('');
   const [answers, setAnswers] = useState<Answers>({});
@@ -407,7 +409,7 @@ export function ReportForm({ code, period, ask = [], postUrl, numbers = true, on
     try {
       const up = files.filter((f) => f.state === 'ok').map((f) => f.up!);
       const parts = answersOf(ask, answers).map(({ counts: _c, ...x }) => x);
-      if (postUrl) await api(postUrl, { result, note, files: up, parts });
+      if (postUrl) await api(postUrl, { result, note, files: up, parts, period: month ?? '' });
       else await api(`/api/reforms/indicators/${code}/report`, { period, result, achieved: num(a), out_of: num(b), note, files: up, parts });
       onDone();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }

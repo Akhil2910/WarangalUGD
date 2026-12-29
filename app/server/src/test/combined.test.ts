@@ -103,10 +103,9 @@ await check('the day: set by those who keep the masters, the first of this month
   assert.deepEqual([c.from, c.on, c.started, c.can_edit], [month, true, false, true]);
 });
 
-await check('from the day: 11 project indicators by the combined list; R05-S1 is part of P-08 and its returned report can still be put right', async () => {
+await check('from the day: 11 project indicators and the 3 reported for the whole project, by the combined list; R05-S1 is part of P-08 and its returned report can still be put right', async () => {
   const all = await proj();
-  assert.equal(all.length, 11);
-  assert.deepEqual(all.map((i) => i.show).sort(), Array.from({ length: 11 }, (_, i) => `P-${String(i + 1).padStart(2, '0')}`));
+  assert.deepEqual(all.map((i) => i.show).sort(), [...Array.from({ length: 11 }, (_, i) => `P-${String(i + 1).padStart(2, '0')}`), 'W-04', 'W-05', 'W-11']);
   const p8 = all.find((i) => i.show === 'P-08')!;
   assert.deepEqual([p8.code, p8.was, p8.name], ['R05-S2', 'R05-S1, R05-S2', 'Sewerage charge in force and collected']);
   const old = p8.periods.find((p) => p.code === 'R05-S1')!;
@@ -125,11 +124,14 @@ await check('from the day: 11 project indicators by the combined list; R05-S1 is
 });
 
 await check('P-03 has two gates: the earlier report stays with "before tender"; "at handover" asks its own part', async () => {
+  assert.deepEqual((await pi('R11-S1')).periods.map((p) => p.status), ['not_due', 'submitted']); // handover comes with commissioning
+  await db.query(`UPDATE ulbs SET settings = settings || jsonb_build_object('commissioned', $1::text) WHERE id = 1`, [today]);
   const p3 = await pi('R11-S1');
   assert.deepEqual(p3.periods.map((p) => [p.key, p.status, p.ask.map((x) => x.no)]), [['handover', 'not_reported', [4]], ['', 'submitted', [1, 2, 3]]]);
   const r = await report('R11-S1', { period: 'handover', result: 'pass', parts: [{ no: 4, answer: 'yes' }] });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal((await pi('R11-S1')).periods[0].status, 'submitted');
+  await db.query(`UPDATE ulbs SET settings = settings - 'commissioned' WHERE id = 1`);
 });
 
 await check('a period begun before the day is reported the earlier way; later ones by parts', async () => {

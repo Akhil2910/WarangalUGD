@@ -6,7 +6,7 @@
  *  - MonthlySummary: the work indicators month by month, over all work stretches.
  */
 import { Fragment, useEffect, useState } from 'react';
-import { judgePart, PART_ANSWER, partCounts, partNumbers, REFORM_RESULT, RESULT_SHORT, suggestResult, type IndicatorPart, type PartAnswer, type PartEffect, type PartInput, type PartRecord, type ReformResult } from 'shared';
+import { judgePart, PART_ANSWER, partCounts, partNumbers, REFORM_RESULT, RESULT_SHORT, suggestResult, type IndicatorPart, type PartAnswer, type PartEffect, type PartInput, type PartRecord, type ProjectDates, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { Icon } from '../ui.tsx';
 import { fmtDate } from './util.tsx';
@@ -25,7 +25,7 @@ const markOf = (p: { effect: PartEffect; pass_mark: string }) => (p.effect === '
 export type Answers = Record<number, PartInput>;
 const blank = (no: number): PartInput => ({ no, answer: null, achieved: null, out_of: null, remark: '' });
 /** The answers as sent: what the numbers decide, or what was chosen. */
-export const answersOf = (parts: IndicatorPart[], a: Answers) => parts.map((p) => { const x = a[p.no] ?? blank(p.no); return { ...x, counts: partCounts(p), answer: p.effect === 'report' ? null : judgePart(p, x.achieved, x.out_of) ?? x.answer }; });
+export const answersOf = (parts: IndicatorPart[], a: Answers) => parts.map((p) => { const x = a[p.no] ?? blank(p.no); return { ...x, counts: partCounts(p), must: p.must, answer: p.effect === 'report' ? null : judgePart(p, x.achieved, x.out_of) ?? x.answer }; });
 export const suggestedOf = (parts: IndicatorPart[], a: Answers) => suggestResult(answersOf(parts, a));
 
 export function PartsForm({ parts, value, onChange }: { parts: IndicatorPart[]; value: Answers; onChange: (a: Answers) => void }) {
@@ -40,7 +40,7 @@ export function PartsForm({ parts, value, onChange }: { parts: IndicatorPart[]; 
         return (
           <fieldset key={p.no} className={`pt ${ans ?? ''}`}>
             <legend className="pt-q"><i>{p.no}</i><span>{p.what}</span></legend>
-            <div className="pt-meta small">{markOf(p) && <span>Pass mark: <b>{markOf(p)}</b></span>}{!all[i].counts && <span className="ms-chip warn">{aside({ effect: p.effect, counts: false })}</span>}</div>
+            <div className="pt-meta small">{markOf(p) && <span>Pass mark: <b>{markOf(p)}</b></span>}{p.must && all[i].counts && <span className="ms-chip crit">Must pass</span>}{!all[i].counts && <span className="ms-chip warn">{aside({ effect: p.effect, counts: false })}</span>}</div>
             {!info && (
               <div className="pt-a">
                 <div className="pt-btns" role="group" aria-label={`Part ${p.no}`}>
@@ -75,7 +75,7 @@ export function PartsView({ parts, suggested, result }: { parts?: PartRecord[]; 
             <span className={`pt-dot ${p.answer ?? ''}`}>{p.answer ? PART_ANSWER[p.answer] : p.effect === 'report' ? 'Noted' : 'Not answered'}</span>
             <span className="small"><b>{p.no}.</b> {p.what}
               <span className="muted">{markOf(p) ? ` · ${markOf(p)}` : ''}{p.achieved !== null ? ` · ${p.achieved}${p.out_of !== null ? ` out of ${p.out_of}` : ' found'}` : ''}{p.counts ? '' : ` · ${aside(p)}`}</span>
-              {p.remark && <em> “{p.remark}”</em>}
+              {p.must && p.counts && <span className="ms-chip crit">Must pass</span>}{p.remark && <em> “{p.remark}”</em>}
             </span>
           </li>
         ))}
@@ -85,7 +85,7 @@ export function PartsView({ parts, suggested, result }: { parts?: PartRecord[]; 
 }
 
 // ======================= Masters: the change-over day =======================
-interface Change { from: string | null; on: boolean; started: boolean; today: string; can_edit: boolean }
+interface Change { dates: ProjectDates; dates_set: ProjectDates; from: string | null; on: boolean; started: boolean; today: string; can_edit: boolean }
 export function ChangeOver({ onChanged }: { onChanged: () => void }) {
   const [c, setC] = useState<Change | null>(null);
   const [pick, setPick] = useState('');
@@ -96,7 +96,7 @@ export function ChangeOver({ onChanged }: { onChanged: () => void }) {
   if (!c) return msg ? <p className="error">{msg}</p> : null;
   const months = Array.from({ length: 13 }, (_, i) => { const [y, m] = c.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + i, 1)).toISOString().slice(0, 10); });
   const save = async (from: string | null) => { setMsg(''); try { await api('/api/masters/combined', { from }); await load(); onChanged(); } catch (e) { setMsg((e as Error).message); } };
-  return (
+  return (<>
     <section className={`ms-card pt-change ${c.on ? 'on' : ''}`}>
       <div className="grow">
         <h3>{c.on ? `In use since ${fmtDate(c.from!)}` : c.from ? `Takes over on ${fmtDate(c.from)}` : 'Not in use yet'}</h3>
@@ -114,12 +114,40 @@ export function ChangeOver({ onChanged }: { onChanged: () => void }) {
         </div>
       ))}
     </section>
+    <ProjectDatesBox key={`${c.dates_set.works_start}|${c.dates_set.commissioned}`} c={c} onSaved={() => { void load(); onChanged(); }} />
+  </>);
+}
+
+/** The two dates that decide what is due: some parts belong to the time before works, others to the time after commissioning. */
+function ProjectDatesBox({ c, onSaved }: { c: Change; onSaved: () => void }) {
+  const [ws, setWs] = useState(c.dates_set.works_start ?? '');
+  const [cm, setCm] = useState(c.dates_set.commissioned ?? '');
+  const [msg, setMsg] = useState('');
+  const same = ws === (c.dates_set.works_start ?? '') && cm === (c.dates_set.commissioned ?? '');
+  const save = async () => { setMsg(''); try { await api('/api/masters/project-dates', { works_start: ws || null, commissioned: cm || null }); onSaved(); } catch (e) { setMsg((e as Error).message); } };
+  const auto = !c.dates_set.works_start && c.dates.works_start;
+  return (
+    <section className="ms-card pt-change">
+      <div className="grow">
+        <h3>Project dates</h3>
+        <p className="small">Works start: <b>{c.dates.works_start ? fmtDate(c.dates.works_start) : 'not yet'}</b>{auto && ' (the first work stretch that started; enter the contract date if it differs)'}. Commissioning: <b>{c.dates.commissioned ? fmtDate(c.dates.commissioned) : 'not yet'}</b>.</p>
+        <p className="muted small">Parts asked only before works, or only after commissioning, follow these dates. Until then they show “Not due yet”.</p>
+        {msg && <p className="error">{msg}</p>}
+      </div>
+      {c.can_edit && (
+        <div className="pt-change-f">
+          <label className="field">Works start<input type="date" max={c.today} value={ws} onChange={(e) => setWs(e.target.value)} /></label>
+          <label className="field">Commissioned on<input type="date" max={c.today} value={cm} onChange={(e) => setCm(e.target.value)} /></label>
+          <div className="row-btns"><button className="btn primary" disabled={same} onClick={save}>Save dates</button></div>
+        </div>
+      )}
+    </section>
   );
 }
 
 // ======================= work indicators, month by month =======================
 interface MPart { no: number; what: string; pass_mark: string; effect: PartEffect; counts: boolean; yes: number; no_: number; na: number; achieved: number; out_of: number; numbers: boolean; answer: PartAnswer | null }
-interface MInd { code: string; show: string; was: string; name: string; reform: string; stretches: number; reports: number; in_approval: number; complied: number; partial: number; not_complied: number; na: number; parts: MPart[]; month_result: ReformResult | null }
+interface MInd { /** one report for the whole project */ whole: boolean; code: string; show: string; was: string; name: string; reform: string; stretches: number; reports: number; in_approval: number; complied: number; partial: number; not_complied: number; na: number; parts: MPart[]; month_result: ReformResult | null }
 interface MData { month: string; combined: boolean; from: string | null; indicators: MInd[] }
 export function MonthlySummary({ onOpen }: { onOpen: (code: string) => void }) {
   const now = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7);
@@ -151,7 +179,7 @@ export function MonthlySummary({ onOpen }: { onOpen: (code: string) => void }) {
               <Fragment key={i.code}>
                 <tr className={`click ${open === i.code ? 'open' : ''}`} onClick={() => setOpen(open === i.code ? null : i.code)}>
                   <td><button className="sc-name" aria-expanded={open === i.code} onClick={(e) => { e.stopPropagation(); setOpen(open === i.code ? null : i.code); }}><ICode i={i} cls="ms-code soft" /> {i.name}</button></td>
-                  {cell(i.stretches)}{cell(i.complied, 'ok-t')}{cell(i.partial, 'due-t')}{cell(i.not_complied, 'bad-t')}{cell(i.na)}{cell(i.in_approval)}
+                  {i.whole && !i.stretches ? <td className="r small muted">Whole project</td> : cell(i.stretches)}{cell(i.complied, 'ok-t')}{cell(i.partial, 'due-t')}{cell(i.not_complied, 'bad-t')}{cell(i.na)}{cell(i.in_approval)}
                   {d.combined && <td>{i.month_result ? <span className={`rf-res ${i.month_result}`}>{RESULT_SHORT[i.month_result]}</span> : <span className="muted small">No parts answered</span>}</td>}
                 </tr>
                 {open === i.code && (
@@ -160,7 +188,7 @@ export function MonthlySummary({ onOpen }: { onOpen: (code: string) => void }) {
                       <li key={p.no}><span className={`pt-dot ${p.answer ?? ''}`}>{p.answer ? PART_ANSWER[p.answer] : '—'}</span>
                         <span className="small"><b>{p.no}.</b> {p.what}<span className="muted"> · {markOf(p) || 'No pass mark'}{p.yes + p.no_ > 0 && p.out_of > 0 ? ` · ${n0(p.achieved)} of ${n0(p.out_of)}${p.numbers ? '' : ' checks'} (${Math.round((p.achieved / p.out_of) * 1000) / 10}%)` : ''}{p.counts ? '' : ` · ${aside(p)}`}</span></span></li>
                     ))}</ul>}
-                    <button className="ms-link" onClick={() => onOpen(i.code)}>See the stretch reports of {i.show} ›</button>
+                    {i.whole ? <span className="muted small">Reported once a month for the whole project, on the Reforms page.</span> : <button className="ms-link" onClick={() => onOpen(i.code)}>See the stretch reports of {i.show} ›</button>}
                   </td></tr>
                 )}
               </Fragment>

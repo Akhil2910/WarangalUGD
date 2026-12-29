@@ -37,8 +37,18 @@ export interface WorkStage { no: number; label: string; what: string; records: s
 /** What a part does to the result: counts toward the status, raises an issue, is shown only, or has no record yet. */
 export type PartEffect = 'status' | 'flag' | 'report' | 'none';
 export const PART_EFFECT: Record<PartEffect, string> = { status: 'Counts toward the status', flag: 'Raises an issue only', report: 'Shown with the result only', none: 'No record covers it yet' };
-export interface IndicatorPart { indicator: string; no: number; what: string; measure: string; pass_mark: string; pass_type: string; threshold: string; effect: PartEffect; records: string; to_confirm: boolean; active: boolean; /** work stages at which it is asked; empty = every stage the indicator is checked at */ stages: number[] }
+export interface IndicatorPart { indicator: string; no: number; what: string; measure: string; pass_mark: string; pass_type: string; threshold: string; effect: PartEffect; records: string; to_confirm: boolean; active: boolean; /** work stages at which it is asked; empty = every stage the indicator is checked at */ stages: number[];
+  /** when it is asked (combined.ts, partDue) */ phase: PartPhase; every: PartEvery; months: number[]; /** not met = Not complied is suggested */ must: boolean }
+/** A part's place in the project, and how often it is asked while that lasts. */
+export type PartPhase = '' | 'before_works' | 'works' | 'before_commissioning' | 'commissioned' | 'year_after';
+export const PART_PHASE: Record<PartPhase, string> = { '': 'Always', before_works: 'Before works start', works: 'From the start of works', before_commissioning: 'Before commissioning', commissioned: 'From commissioning', year_after: '12 months after commissioning' };
+export type PartEvery = '' | 'once' | 'yearly';
+export const PART_EVERY: Record<PartEvery, string> = { '': 'Every report', once: 'Until it is met, then no more', yearly: 'Once each financial year' };
+/** How often a work indicator is reported: by stage, each month on every stretch with open work, or once a month for the project. */
+export type WorkCycle = '' | 'monthly' | 'project';
+export const WORK_CYCLE: Record<WorkCycle, string> = { '': 'At its work stage, on each stretch', monthly: 'Every month, on each stretch where work is open', project: 'Every month, one report for the whole project' };
 export interface DraftIndicator {
+  cycle: WorkCycle;
   code: string; grp: 'W' | 'P'; name: string; theme: string; reform: string; /** codes under which reports have been made so far */ earlier: string[]; kfw: string; checked_on: string; period: string; starts: string; work_stage: string;
   records: string; reviews: string; verifies: string; why: string; rule: string; records_used: string; measure: string; combine: string; nothing_due: string; evidence: string; in_use: boolean;
 }
@@ -64,9 +74,10 @@ export const REFORM_STEPS = [
   { key: 'reviewed', label: 'PDMC', role: 'Reviews', action: 'reform.review' },
 ] as const;
 export type ReportStatus = 'submitted' | 'checked' | 'approved' | 'reviewed' | 'returned';
-export type PeriodStatus = ReportStatus | 'not_reported';
+export type PeriodStatus = ReportStatus | 'not_reported' | 'not_due';
 export const REPORT_STATUS: Record<PeriodStatus, { label: string; tone: 'ok' | 'bad' | 'wait' | 'due' | 'none' }> = {
   not_reported: { label: 'Not reported', tone: 'due' },
+  not_due: { label: 'Not due yet', tone: 'none' },
   submitted: { label: 'With PMU for super check', tone: 'wait' },
   checked: { label: 'With the Commissioner for approval', tone: 'wait' },
   approved: { label: 'Approved · with PDMC for review', tone: 'wait' },

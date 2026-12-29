@@ -3,7 +3,7 @@
  * service standards. Also the reference box on a report form that shows the coming pass marks of an indicator.
  */
 import { useEffect, useState } from 'react';
-import { PART_EFFECT, STANDARD_STATUS, type DraftIndicator, type IndicatorPart, type PartEffect, type ServiceStandard } from 'shared';
+import { PART_EFFECT, PART_EVERY, PART_PHASE, STANDARD_STATUS, WORK_CYCLE, type DraftIndicator, type IndicatorPart, type PartEffect, type PartEvery, type PartPhase, type WorkCycle, type ServiceStandard } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
@@ -14,7 +14,11 @@ type Draft = DraftIndicator & { parts: IndicatorPart[] };
 const live = (d: Draft) => d.parts.filter((p) => p.active);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-function PartsTable({ parts, onEdit }: { parts: IndicatorPart[]; onEdit?: (p: IndicatorPart) => void }) {
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** When a part is asked, in words; empty when it is in every report. */
+const whenText = (p: IndicatorPart, staged: boolean) => [staged && p.stages.length > 0 && `at stage ${p.stages.join(', ')}`, p.phase && PART_PHASE[p.phase].toLowerCase(), p.every && PART_EVERY[p.every].toLowerCase(), p.months.length > 0 && `only in ${p.months.map((m) => MONTHS[m - 1]).join(', ')}`].filter(Boolean).join(' · ');
+
+function PartsTable({ parts, cycle, onEdit }: { parts: IndicatorPart[]; cycle: WorkCycle; onEdit?: (p: IndicatorPart) => void }) {
   return (
     <div className="table-wrap"><table className="ms-table d11-parts">
       <thead><tr><th>No.</th><th>What is checked</th><th>Pass mark</th><th>Effect</th>{onEdit && <th />}</tr></thead>
@@ -22,9 +26,9 @@ function PartsTable({ parts, onEdit }: { parts: IndicatorPart[]; onEdit?: (p: In
         {parts.map((p) => (
           <tr key={p.no} className={p.active ? '' : 'off'}>
             <td>{p.no}</td>
-            <td>{p.what}{p.stages.length > 0 && <div className="muted small">Asked at stage {p.stages.join(', ')}</div>}{p.measure && <div className="muted small">{p.measure}</div>}</td>
+            <td>{p.what}{whenText(p, cycle !== 'project') && <div className="small pt-when">Asked {whenText(p, cycle !== 'project')}</div>}{p.measure && <div className="muted small">{p.measure}</div>}</td>
             <td><b>{p.pass_mark || '—'}</b>{p.to_confirm && <span className="ms-chip warn">To confirm</span>}{!p.active && <span className="ms-chip bad">Switched off</span>}</td>
-            <td className="small">{PART_EFFECT[p.effect]}</td>
+            <td className="small">{PART_EFFECT[p.effect]}{p.must && <span className="ms-chip crit">Must pass</span>}</td>
             {onEdit && <td><button className="ms-btn sm" onClick={() => onEdit(p)}>Edit</button></td>}
           </tr>
         ))}
@@ -76,12 +80,13 @@ export function DraftList({ onChanged }: { onChanged: () => void }) {
         <section className="ms-card ms-detail">
           <div className="ms-detail-h">
             <div className="grow"><h3><span className="ms-code">{sel.code}</span> {sel.name}</h3><p>{sel.rule}</p></div>
-            {d.can_edit && <div className="ms-actions"><button className="ms-btn primary" onClick={() => setEdit({ isNew: true, p: { indicator: sel.code, no: Math.max(0, ...sel.parts.map((p) => p.no)) + 1, what: '', measure: '', pass_mark: '', pass_type: 'As written', threshold: '', effect: 'status', records: '', to_confirm: false, active: true, stages: [] } })}>+ Part</button><button className="ms-btn" onClick={() => setName(sel.name)}>Rename</button></div>}
+            {d.can_edit && <div className="ms-actions"><button className="ms-btn primary" onClick={() => setEdit({ isNew: true, p: { indicator: sel.code, no: Math.max(0, ...sel.parts.map((p) => p.no)) + 1, what: '', measure: '', pass_mark: '', pass_type: 'As written', threshold: '', effect: 'status', records: '', to_confirm: false, active: true, stages: [], phase: '', every: '', months: [], must: false } })}>+ Part</button><button className="ms-btn" onClick={() => setName(sel.name)}>Rename</button></div>}
           </div>
           <div className="ms-bar"><span className={`ms-chip ${on ? 'ok' : ''}`}>{on ? 'In use' : 'Not in use yet'}</span><span className="ms-chip">Continues {sel.earlier.join(' and ')}</span></div>
+          {sel.grp === 'W' && <label className="field">How often it is reported<select value={sel.cycle} disabled={!d.can_edit} onChange={(e) => api('/api/masters/draft11/cycle', { code: sel.code, cycle: e.target.value }).then(() => { setTick((t) => t + 1); onChanged(); }).catch((x) => setErr((x as Error).message))}>{(Object.keys(WORK_CYCLE) as WorkCycle[]).map((k) => <option key={k} value={k}>{WORK_CYCLE[k]}</option>)}</select></label>}
           <div className="d11-facts">{facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><em>{k}</em><span>{v}</span></div>)}</div>
           <h4 className="ms-sec">Parts and pass marks</h4>
-          <PartsTable parts={sel.parts} onEdit={d.can_edit ? (p) => setEdit({ p, isNew: false }) : undefined} />
+          <PartsTable parts={sel.parts} cycle={sel.cycle} onEdit={d.can_edit ? (p) => setEdit({ p, isNew: false }) : undefined} />
           {text.filter(([, v]) => v).map(([k, v]) => <div key={k} className="rf-rule"><span>{k}</span><p>{v}</p></div>)}
         </section>
       </div>
@@ -90,12 +95,12 @@ export function DraftList({ onChanged }: { onChanged: () => void }) {
           <div className="ms-form"><label className="field">Name in the combined list<input value={name} onChange={(e) => setName(e.target.value)} /></label></div>
         </Modal>
       )}
-      {edit && <PartForm {...edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); setTick((t) => t + 1); }} />}
+      {edit && <PartForm {...edit} cycle={sel.cycle} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); setTick((t) => t + 1); }} />}
     </>
   );
 }
 
-function PartForm({ p, isNew, onClose, onSaved }: { p: IndicatorPart; isNew: boolean; onClose: () => void; onSaved: () => void }) {
+function PartForm({ p, cycle, isNew, onClose, onSaved }: { cycle: WorkCycle; p: IndicatorPart; isNew: boolean; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState(p);
   const [st, setSt] = useState(p.stages.join(', '));
   const [msg, setMsg] = useState('');
@@ -114,8 +119,16 @@ function PartForm({ p, isNew, onClose, onSaved }: { p: IndicatorPart; isNew: boo
           <label className="field">How the numbers are judged<select value={f.pass_type} onChange={(e) => setF({ ...f, pass_type: e.target.value })}>{[...new Set([...PASS_TYPES, f.pass_type])].map((k) => <option key={k} value={k}>{k}</option>)}</select></label>
           {['All', 'At least', 'At most'].includes(f.pass_type) && <label className="field">Share needed (%)<input value={f.threshold} onChange={(e) => setF({ ...f, threshold: e.target.value })} placeholder="90%" /></label>}
         </div>
-        {p.indicator.startsWith('W') && <label className="field">Asked at stages (numbers with commas; empty = every stage the indicator is checked at)<input value={st} onChange={(e) => { setSt(e.target.value); setF({ ...f, stages: e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number) }); }} placeholder="1, 4" /></label>}
+        {(p.indicator.startsWith('P') || cycle) && (<>
+          <div className="ms-row2">
+            <label className="field">Asked in this phase of the project<select value={f.phase} onChange={(e) => setF({ ...f, phase: e.target.value as PartPhase })}>{(Object.keys(PART_PHASE) as PartPhase[]).map((k) => <option key={k} value={k}>{PART_PHASE[k]}</option>)}</select></label>
+            <label className="field">How often<select value={f.every} onChange={(e) => setF({ ...f, every: e.target.value as PartEvery })}>{(Object.keys(PART_EVERY) as PartEvery[]).map((k) => <option key={k} value={k}>{PART_EVERY[k]}</option>)}</select></label>
+          </div>
+          <fieldset className="pt-months"><legend>Only in these months (none ticked = every month)</legend>{MONTHS.map((m, i) => <label key={m} className="ms-check"><input type="checkbox" checked={f.months.includes(i + 1)} onChange={(e) => setF({ ...f, months: e.target.checked ? [...f.months, i + 1].sort((a, b) => a - b) : f.months.filter((x) => x !== i + 1) })} /> {m}</label>)}</fieldset>
+        </>)}
+        {p.indicator.startsWith('W') && cycle !== 'project' && <label className="field">Asked at stages (numbers with commas; empty = every stage the indicator is checked at)<input value={st} onChange={(e) => { setSt(e.target.value); setF({ ...f, stages: e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number) }); }} placeholder="1, 4" /></label>}
         <label className="field">Records<input value={f.records} onChange={(e) => setF({ ...f, records: e.target.value })} /></label>
+        {f.effect === 'status' && <label className="ms-check"><input type="checkbox" checked={f.must} onChange={(e) => setF({ ...f, must: e.target.checked })} /> Must pass: if it is not met, the app suggests “Not complied”</label>}
         <label className="ms-check"><input type="checkbox" checked={f.to_confirm} onChange={(e) => setF({ ...f, to_confirm: e.target.checked })} /> Still to be confirmed</label>
         <label className="ms-check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Keep this part (switch off instead of deleting)</label>
         {msg && <p className="error">{msg}</p>}
@@ -238,7 +251,7 @@ export function PassMarks({ code }: { code: string }) {
   return (
     <details className="d11-ref">
       <summary className="small">Pass marks of the combined list (for reference, not in use yet)</summary>
-      {list.map((i) => <div key={i.code}><p className="small"><b>{i.code}</b> {i.name}</p><PartsTable parts={live(i)} /></div>)}
+      {list.map((i) => <div key={i.code}><p className="small"><b>{i.code}</b> {i.name}</p><PartsTable parts={live(i)} cycle={i.cycle} /></div>)}
     </details>
   );
 }
