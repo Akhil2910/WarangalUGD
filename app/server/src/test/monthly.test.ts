@@ -233,6 +233,10 @@ await check('a harassment complaint: nobody else sees it in a list, count, dashb
   await ok(piu.post(`/api/grievances/${r.number}/resolve`, { note: 'Passed to the committee' }));
   assert.equal((await db.query(`SELECT 1 FROM grievance_events e JOIN grievances g ON g.id = e.grievance_id WHERE g.number = $1 AND e.action = 'opened'`, [r.number])).length, 1);
   const next = await ok<{ number: string }>(piu.post('/api/grievances', REG)); assert.match(next.number, /^G-0000\d\d$/); // no gap in the ordinary numbers
+  // a town whose code ends in RG: its ordinary numbers (WRG-G-…) are not taken for restricted ones (RG-…)
+  await db.query(`UPDATE grievances SET number = 'WRG-' || number`);
+  const after = await ok<{ number: string }>(piu.post('/api/grievances', REG)); assert.equal(Number(after.number.slice(-6)), Number(next.number.slice(-6)) + 1);
+  await db.query(`UPDATE grievances SET number = substr(number, 5) WHERE number LIKE 'WRG-%'`);
 });
 await check('a citizen’s complaint that is about harassment can be restricted, with its photo', async () => {
   resetPublicLimits();

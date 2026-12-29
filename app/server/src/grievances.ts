@@ -54,7 +54,7 @@ const baseUrl = (req: FastifyRequest) => process.env.PUBLIC_BASE_URL?.replace(/\
 
 async function nextNumber(q: Q, restricted = false) {
   await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`grievances:${U()}`]);
-  const r = await q<{ n: number | null }>(`SELECT max((substring(number from '(\\d+)$'))::int) AS n FROM grievances WHERE ulb_id = ${U()} AND number ${restricted ? '~' : '!~'} 'RG-'`);
+  const r = await q<{ n: number | null }>(`SELECT max((substring(number from '(\\d+)$'))::int) AS n FROM grievances WHERE ulb_id = ${U()} AND number ${restricted ? '~' : '!~'} '(^|-)RG-[0-9]+$'`);
   return `${curPrefix()}${restricted ? 'RG' : 'G'}-${String((r[0].n ?? 0) + 1).padStart(6, '0')}`;
 }
 
