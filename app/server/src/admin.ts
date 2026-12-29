@@ -6,7 +6,7 @@
 import bcrypt from 'bcryptjs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACTION_KEYS, ACTIONS, defaultGrants, PASSWORD_MIN_LENGTH, ROLE_DUTY, ROLE_LABEL, ROLES, type Action, type Role } from 'shared';
+import { ACTION_KEYS, ACTIONS, defaultGrants, PASSWORD_MIN_LENGTH, ROLE_DUTY, ROLE_LABEL, ROLES, SAFETY_OFFICER, type Action, type Role } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { has, invalidatePerms, invalidateSettings, roleEntry, ulbOf } from './perms.ts';
@@ -205,10 +205,12 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
     const u = req.user!;
     need(u, 'admin.roles');
     await q('DELETE FROM role_permissions WHERE ulb_id = $1 AND role_key = $2', [u.ulb_id, req.params.key]);
+    // its defaults are its own short list, not everything a Contractor may do
+    if (req.params.key === SAFETY_OFFICER.key) for (const k of ACTION_KEYS) await q('INSERT INTO role_permissions (ulb_id, role_key, action, allowed) VALUES ($1,$2,$3,$4)', [u.ulb_id, req.params.key, k, SAFETY_OFFICER.grants.includes(k)]);
     invalidatePerms();
     await audit(db, u.id, 'admin_permissions_reset', { role: req.params.key });
     const base = (ROLES as readonly string[]).includes(req.params.key) ? (req.params.key as Role) : ((await q<{ base_role: Role }>('SELECT base_role FROM roles WHERE ulb_id = $1 AND key = $2', [u.ulb_id, req.params.key]))[0]?.base_role ?? 'viewer');
-    return { ok: true, grants: defaultGrants(base) };
+    return { ok: true, grants: req.params.key === SAFETY_OFFICER.key ? SAFETY_OFFICER.grants : defaultGrants(base) };
   });
 
   // ---------------- organisation settings ----------------
@@ -315,6 +317,9 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
       // the timed activities, without roles: the new ULB gives them to its own
       const acols = 'code, name, kind, start_stage, end_stage, days, trunk_days, every, due_day, due_month, limit_text, standard, starts_text, draft_who, draft_check, waits, late1_days, late2_days, remind_days, active, sort';
       await t(`INSERT INTO activity_master (ulb_id, ${acols}) SELECT $1, ${acols} FROM activity_master WHERE ulb_id = 1`, [ulb]);
+      // the added role every ULB starts with (a row for every action: without one it would follow the Contractor)
+      await t(`INSERT INTO roles (ulb_id, key, label, base_role, builtin, active, sort) VALUES ($1,$2,$3,$4,false,true,100)`, [ulb, SAFETY_OFFICER.key, SAFETY_OFFICER.label, SAFETY_OFFICER.base]);
+      for (const k of ACTION_KEYS) await t('INSERT INTO role_permissions (ulb_id, role_key, action, allowed) VALUES ($1,$2,$3,$4)', [ulb, SAFETY_OFFICER.key, k, SAFETY_OFFICER.grants.includes(k)]);
       await t(`INSERT INTO users (email, name, designation, role, role_key, areas, password_hash, must_change_password, active, ulb_id)
                VALUES ($1,$2,'System Admin','system_admin','system_admin','{"all":true}',$3,true,true,$4)`, [b.admin.email, b.admin.name, hash, ulb]);
       return ulb;

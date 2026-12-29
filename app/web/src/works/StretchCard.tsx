@@ -54,8 +54,8 @@ const stageOf = (k: string) => STAGES.find((s) => s.key === k) ?? STAGES[0];
 const themeOf = (k: string) => COMPLIANCE_THEME.find((s) => s.key === k) ?? COMPLIANCE_THEME[0];
 
 /** The work stretch, as a large pop-up over the map. */
-export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSitePipes, startTab }: {
-  code: string; me: { id: string; role: string }; onClose: () => void; onChanged: () => void; onLocate: (c: Card) => void; startTab?: 'work';
+export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSitePipes, startTab, onFront }: {
+  code: string; me: { id: string; role: string }; onClose: () => void; onChanged: () => void; onLocate: (c: Card) => void; startTab?: 'work'; /** open its work front (Before digging) */ onFront?: (id: number) => void;
   onEditSitePipes?: (c: Card) => void;
 }) {
   const wrap = (inner: React.ReactNode) => <div className="modal" role="dialog" aria-modal="true"><aside className="drawer card-modal">{inner}</aside></div>;
@@ -149,7 +149,7 @@ export function StretchCard({ code, me, onClose, onChanged, onLocate, onEditSite
         {tab === 'full' && <><button className="link" onClick={() => setTab('update')}>‹ Back to quick update</button><StatusTab card={card} onSaved={updated} /></>}
         {tab === 'daily' && <DailyTab code={code} meId={me.id} onChanged={() => { load(); onChanged(); }} />}
         {tab === 'compliance' && <ComplianceTab card={card} me={me} onSaved={updated} focus={focus} />}
-        {tab === 'work' && <WorkTab code={code} onChanged={() => { load(); onChanged(); }} />}
+        {tab === 'work' && <WorkTab code={code} onFront={onFront} onChanged={() => { load(); onChanged(); }} />}
         {tab === 'issues' && <IssuesTab card={card} reload={() => { load(); onChanged(); }} />}
         {tab === 'history' && <HistoryTab code={code} version={s.version} />}
       </div>

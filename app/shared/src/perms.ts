@@ -11,6 +11,9 @@ export const ACTIONS = [
   { key: 'status.update', group: 'Work', label: 'Update work status' },
   { key: 'restoration.approve', group: 'Work', label: 'Approve or reject road restoration' },
   { key: 'override', group: 'Work', label: 'Override a blocking compliance (with a reason)' },
+  { key: 'front.record', group: 'Work', label: 'Before digging: create work fronts, record the baseline survey, draft the pre-start card' },
+  { key: 'front.submit', group: 'Work', label: 'Before digging: accept baseline surveys, submit pre-start cards, record ward utility clearances, ask to pause or cancel a front' },
+  { key: 'front.decide', group: 'Work', label: 'Before digging: approve or return pre-start cards, review ward clearances, confirm a pause or cancellation' },
   // compliance
   { key: 'compliance.record', group: 'Compliance', label: 'Record work-stretch compliance' },
   { key: 'compliance.verify', group: 'Compliance', label: 'Verify work-stretch compliance' },
@@ -69,6 +72,9 @@ const DEFAULTS: Record<Action, Role[]> = {
   'status.update': FIELD,
   'restoration.approve': ['dee', 'commissioner', 'pmu_officer'],
   override: ['commissioner'],
+  'front.record': FIELD,
+  'front.submit': ['aee', 'dee'],
+  'front.decide': ['piu_officer'],
   'compliance.record': FIELD,
   'compliance.verify': ['aee', 'dee', 'commissioner', 'pmu_officer'],
   'compliance.verify_own': ['commissioner'],
@@ -110,3 +116,10 @@ const DEFAULTS: Record<Action, Role[]> = {
 export function defaultGrants(base: Role): Action[] {
   return ACTION_KEYS.filter((a) => DEFAULTS[a].includes(base));
 }
+
+/**
+ * Contractor Safety Officer: a role every ULB starts with, based on the Contractor but much narrower. Every action has its own
+ * row in the grid, because an action without a row follows the base role. So a release that adds an action also adds a row
+ * for this role in its migration (the fronts test checks this).
+ */
+export const SAFETY_OFFICER = { key: 'r_contractor_safety_officer', label: 'Contractor Safety Officer', base: 'contractor' as Role, grants: ['issue.report', 'files.upload'] as Action[] };

@@ -28,6 +28,7 @@ import { registerScorecard } from './scorecard.ts';
 import { registerDraft11 } from './draft11.ts';
 import { registerCombined } from './combined.ts';
 import { registerTimed } from './timed.ts';
+import { registerFronts } from './fronts.ts';
 import { registerReformReports } from './reformreports.ts';
 
 export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
@@ -97,6 +98,7 @@ export async function buildApp(db: Db, opts: { logger?: boolean } = {}): Promise
   registerDraft11(app, db);
   registerCombined(app, db);
   registerTimed(app, db);
+  registerFronts(app, db);
   registerReformReports(app, db);
   await loadDefaultProjectItems(db);
   app.get('/api/health', async () => {

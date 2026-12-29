@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { indiaDate, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult, type TimedItem } from 'shared';
 import { api } from '../api.ts';
+import { FrontStrip } from './Fronts.tsx';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { allowed, allowedAny } from '../perm.ts';
@@ -42,7 +43,7 @@ function Dots({ status }: { status: PeriodStatus }) {
 }
 
 // ======================= on a work stretch =======================
-export function WorkTab({ code, onChanged }: { code: string; onChanged: () => void }) {
+export function WorkTab({ code, onChanged, onFront }: { code: string; onChanged: () => void; onFront?: (id: number) => void }) {
   const [w, setW] = useState<Work | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
@@ -59,6 +60,7 @@ export function WorkTab({ code, onChanged }: { code: string; onChanged: () => vo
   return (
     <div className="wk">
       <StageBox w={w} onDone={done} />
+      <FrontStrip key={tick} code={code} onOpen={onFront} />
       {monthly.length > 0 && <><h4 className="wk-h">Every month <span className="muted small">· while work is open here</span></h4><IndList rows={monthly} onOpen={setOpen} /></>}
       <h4 className="wk-h">Due at this stage <span className="muted small">· {stage?.label ?? `Stage ${w.stage_no}`}</span></h4>
       {!regular.length && <p className="muted small">No work indicator is checked at this stage.</p>}

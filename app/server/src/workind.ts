@@ -48,8 +48,9 @@ const linksOf = async (q: Q) => Object.fromEntries((await q<{ code: string; name
 
 /** The roles of this ULB that have an action (from the permission grid, or the role's defaults). */
 async function editorsOf(q: Q, action: Action): Promise<string[]> {
-  const roles = await q<{ key: string; label: string; base_role: string }>(`SELECT key, label, base_role FROM roles WHERE ulb_id = ${U()} AND active ORDER BY sort, label`);
-  const list = roles.length ? roles : (Object.keys(ROLE_LABEL) as Role[]).map((k) => ({ key: k, label: ROLE_LABEL[k], base_role: k }));
+  const roles = await q<{ key: string; label: string; base_role: string; active: boolean }>(`SELECT key, label, base_role, active FROM roles WHERE ulb_id = ${U()} ORDER BY sort, label`);
+  // the table holds only the built-in roles this ULB has changed, and the ones it added
+  const list = [...(Object.keys(ROLE_LABEL) as Role[]).filter((k) => !roles.some((r) => r.key === k)).map((k) => ({ key: k as string, label: ROLE_LABEL[k], base_role: k as string })), ...roles.filter((r) => r.active)];
   const out: string[] = [];
   for (const r of list) if ((await roleEntry(q, U(), r.key, r.base_role as Role)).grants.includes(action)) out.push(r.label);
   return out;
