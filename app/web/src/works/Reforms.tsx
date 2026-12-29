@@ -4,6 +4,7 @@ import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHOR
 import { api } from '../api.ts';
 import { PassMarks } from './Draft11.tsx';
 import { answersOf, ICode, PartsForm, PartsView, suggestedOf, type Answers } from './Parts.tsx';
+import { OfficeNote } from './Office.tsx';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
@@ -71,7 +72,7 @@ function Ring({ v, tone }: { v: number; tone: string }) {
   );
 }
 
-export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMasters }: { focus?: { code: string; period?: string } | null; pickReform?: { code: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void }) {
+export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMasters, onOffice }: { focus?: { code: string; period?: string } | null; pickReform?: { code: string } | null; onChanged: () => void; onOpenWork: (f: { indicator?: string; stage?: number }) => void; onMasters: () => void; onOffice: (tab: string) => void }) {
   const [data, setData] = useState<{ reforms: Reform[] } | null>(null);
   const [open, setOpen] = useState<{ code: string; period?: string } | null>(focus ?? null);
   const [tick, setTick] = useState(0);
@@ -208,7 +209,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
           {!data.reforms.some(matches) && <p className="muted rf-empty">Nothing matches.</p>}
         </section>
       )}
-      {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onClose={() => setOpen(null)} onDone={done_} />}
+      {sel && <IndicatorModal key={sel.code} ind={sel} reform={reformOf(sel.code)} period={open?.period} onOffice={onOffice} onClose={() => setOpen(null)} onDone={done_} />}
     </div></div>
   );
 }
@@ -269,7 +270,7 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
   );
 }
 
-function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; reform: Reform; period?: string; onClose: () => void; onDone: () => void }) {
+function IndicatorModal({ ind, reform, period, onOffice, onClose, onDone }: { ind: Ind; reform: Reform; period?: string; onOffice: (tab: string) => void; onClose: () => void; onDone: () => void }) {
   const first = ind.periods.find((p) => p.key === period) ?? ind.periods.find((p) => p.report?.can_act || p.status === 'returned') ?? ind.periods.find((p) => p.report) ?? ind.periods.find((p) => p.key === ind.head_key) ?? ind.periods[0];
   const [pk, setPk] = useState(first.key);
   const [reporting, setReporting] = useState(false);
@@ -281,6 +282,7 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
         <div className="muted small">{reform.code} {reform.title} · {INDICATOR_FREQ[ind.freq]}{ind.was && ` · earlier ${ind.was}`}</div>
         <div className="rf-rule"><span>Pass rule</span><p>{ind.rule}</p></div>
         <div className="rf-rule"><span>How it is measured</span><p>{ind.measure}</p></div>
+        <OfficeNote code={ind.code} onOpen={onOffice} />
         {ind.periods.length > 1 && (
           <div className="pc-periods">
             {ind.periods.map((x) => <button key={x.key} className={`pc-per ${x.key === pk ? 'on' : ''}`} onClick={() => { setPk(x.key); setReporting(false); }}><span>{x.label}</span><i className={`dotk ${REPORT_STATUS[x.status].tone}`} title={x.status_label} /></button>)}
