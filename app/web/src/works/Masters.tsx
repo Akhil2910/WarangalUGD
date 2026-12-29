@@ -17,7 +17,7 @@ import { ActivitiesList } from './Timed.tsx';
 
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean; weight: number | null; critical: boolean }
-interface Data { reforms: { code: string; title: string; summary: string }[]; stages: Stage[]; indicators: Ind[]; can_edit: boolean; editors?: string[] }
+interface Data { reforms: { code: string; title: string; summary: string }[]; stages: Stage[]; indicators: Ind[]; can_edit: boolean; editors?: string[]; /** earlier code → the combined list's code and name */ links: Record<string, { code: string; name: string }> }
 type Tab = 'reforms' | 'library' | 'stages' | 'activities' | 'standards' | 'draft11';
 
 export function MastersPage({ onChanged, start }: { onChanged: () => void; start?: string }) {
@@ -38,7 +38,7 @@ export function MastersPage({ onChanged, start }: { onChanged: () => void; start
       <div className="ms-head">
         <div><span className="ms-kicker">Masters</span><h2>Reforms, indicators, activities and standards</h2></div>
         <div className="ms-seg" role="tablist">
-          {([['library', 'Indicator library'], ['reforms', 'Reform master'], ['stages', 'Stages'], ['activities', 'Activities'], ['standards', 'Service standards'], ['draft11', 'Draft 11 indicators']] as [Tab, string][]).map(([k, l]) => (
+          {([['library', 'Indicator library'], ['reforms', 'Reform master'], ['stages', 'Stages'], ['activities', 'Activities'], ['standards', 'Service standards'], ['draft11', 'Combined list']] as [Tab, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
@@ -95,7 +95,7 @@ export function MastersPage({ onChanged, start }: { onChanged: () => void; start
 
       {tab === 'activities' && <ActivitiesList onChanged={onChanged} />}
       {tab === 'standards' && <StandardsList />}
-      {tab === 'draft11' && <DraftList />}
+      {tab === 'draft11' && <DraftList onChanged={onChanged} />}
 
       {editStage && <StageForm s={editStage === 'new' ? null : editStage} next={Math.max(-1, ...d.stages.map((s) => s.no)) + 1} onClose={() => setEditStage(null)} onSaved={saved} />}
       {editInd && <IndForm i={editInd.i} kind={editInd.kind} reform={editInd.reform} code={editInd.code} stages={d.stages} reforms={d.reforms} onClose={() => setEditInd(null)} onSaved={saved} />}
@@ -140,7 +140,7 @@ function Library({ d, pick, setPick, showOff, setShowOff, onAdd, onEdit, onAddSt
         {!proj.length && <p className="ms-empty">No project indicator for this reform.</p>}
         {proj.map((i) => (
           <article key={i.id} className={`ms-ind ${i.active ? '' : 'off'}`}>
-            <div className="ms-ind-h"><span className="ms-code soft">{i.code}</span><b>{i.name}</b>{i.critical && <span className="ms-chip crit">Critical</span>}{!i.active && <span className="ms-chip bad">Switched off</span>}</div>
+            <div className="ms-ind-h"><span className="ms-code soft">{i.code}</span><b>{i.name}</b>{d.links[i.code] && <span className="ms-chip" title={`In the combined list: ${d.links[i.code].name}`}>{d.links[i.code].code}</span>}{i.critical && <span className="ms-chip crit">Critical</span>}{!i.active && <span className="ms-chip bad">Switched off</span>}</div>
             <p className="ms-rule">{i.rule || '—'}</p>
             <div className="ms-meta"><span><em>How often</em> {INDICATOR_FREQ[i.freq]}</span>{i.measure && <span className="ms-measure"><em>Measured</em> {i.measure}</span>}</div>
             {d.can_edit && <div className="ms-ind-btns"><button className="ms-btn" onClick={() => onEdit(i)}><Icon name="admin" size={14} /> Edit details</button><span className="grow" /><button className={`ms-btn ${i.active ? 'danger' : ''}`} onClick={() => onToggle(i)}>{i.active ? 'Switch off' : 'Switch on'}</button></div>}
@@ -154,7 +154,7 @@ function Library({ d, pick, setPick, showOff, setShowOff, onAdd, onEdit, onAddSt
           const first = at[0];
           return (
             <article key={c} className="ms-ind">
-              <div className="ms-ind-h"><span className="ms-code soft">{c}</span><b>{first.name}</b>{at.some((i) => i.critical) && <span className="ms-chip crit">Critical</span>}</div>
+              <div className="ms-ind-h"><span className="ms-code soft">{c}</span><b>{first.name}</b>{d.links[c] && <span className="ms-chip" title={`In the combined list: ${d.links[c].name}`}>{d.links[c].code}</span>}{at.some((i) => i.critical) && <span className="ms-chip crit">Critical</span>}</div>
               <p className="ms-rule">{first.rule || '—'}</p>
               <div className="ms-meta"><span><em>Checked at</em> {at.length} stage{at.length === 1 ? '' : 's'}</span></div>
               <ul className="ms-stagelist">

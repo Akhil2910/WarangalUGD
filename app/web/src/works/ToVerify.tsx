@@ -3,12 +3,13 @@
  * It reads the lists the other pages use and sends the decision to the same place, so who may decide what is settled there.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { REFORM_RESULT, type EvidenceCheck, type ReformResult } from 'shared';
+import { REFORM_RESULT, type EvidenceCheck, type PartRecord, type ReformResult } from 'shared';
 import { api, ApiError } from '../api.ts';
 import { allowed, allowedAny } from '../perm.ts';
 import { Icon } from '../ui.tsx';
 import { hLabel, people, workLine } from './Daily.tsx';
 import { ChecksBox, FlagChip } from './Reforms.tsx';
+import { PartsView } from './Parts.tsx';
 import { useWide } from './SideNav.tsx';
 import { fmtDate, fmtTime } from './util.tsx';
 
@@ -31,6 +32,7 @@ interface VRow {
   key: string; kind: VKind; /** matches a focus */ id: string; title: string; place: string; stretch: string; by: string; since: string | null;
   result?: { label: string; tone: 'ok' | 'bad' | 'due' | 'none' }; facts: [string, string][]; note: string;
   photos: string[]; docs: { id: string; name: string }[]; checks?: EvidenceCheck[]; steps?: { step: string; note: string; by_name: string | null; at: string | null }[];
+  parts?: PartRecord[]; suggested?: ReformResult | null; rawResult?: string;
   url: string; choices: Choice[]; /** "accept" part of a delivery may be damaged */ rejectQty?: { unit: string; max: number }; /** photos come from the stretch's history */ lazyPhotos?: boolean;
 }
 type FileRef = { id: string; name: string; kind: string };
@@ -42,21 +44,21 @@ const chain = (status: string): Choice[] => (status === 'approved'
   : [{ label: 'Return to the PIU', decision: 'return', needsNote: true, tone: 'danger' }, { label: status === 'submitted' ? 'Checked: send to the Commissioner' : 'Approve', decision: 'forward', tone: 'primary' }]);
 const pair = (yes: string, a: string, no: string, b: string): Choice[] => [{ label: no, decision: b, needsNote: true, tone: 'danger' }, { label: yes, decision: a, tone: 'primary' }];
 
-interface ChainReport { id: number; result: string; note: string; files: FileRef[]; status: string; submitted_at: string | null; can_act: boolean; checks?: EvidenceCheck[]; achieved?: number | null; out_of?: number | null; steps: NonNullable<VRow['steps']> }
-const fromChain = (r: ChainReport) => ({ by: r.steps.find((s) => s.step === 'submitted')?.by_name ?? '', since: r.steps.at(-1)?.at ?? r.submitted_at, result: res(r.result), note: r.note, ...split(r.files), checks: r.checks, steps: r.steps, choices: chain(r.status) });
+interface ChainReport { parts?: PartRecord[]; suggested?: ReformResult | null; id: number; result: string; note: string; files: FileRef[]; status: string; submitted_at: string | null; can_act: boolean; checks?: EvidenceCheck[]; achieved?: number | null; out_of?: number | null; steps: NonNullable<VRow['steps']> }
+const fromChain = (r: ChainReport) => ({ by: r.steps.find((s) => s.step === 'submitted')?.by_name ?? '', since: r.steps.at(-1)?.at ?? r.submitted_at, result: res(r.result), note: r.note, ...split(r.files), checks: r.checks, steps: r.steps, parts: r.parts, suggested: r.suggested, rawResult: r.result, choices: chain(r.status) });
 
 /** Each kind: whether this person could have any, and how its list is read. `more` = the list was cut short. */
 const SOURCES: { kind: VKind; may: () => boolean; load: () => Promise<{ rows: VRow[]; more?: boolean }> }[] = [
   { kind: 'reform', may: () => allowedAny('reform.check', 'reform.approve', 'reform.review'), load: async () => {
-    const d = await api<{ reforms: { code: string; title: string; indicators: { code: string; name: string; periods: { key: string; label: string; report: ChainReport | null }[] }[] }[] }>('/api/reforms');
+    const d = await api<{ reforms: { code: string; title: string; indicators: { code: string; show: string; name: string; periods: { key: string; label: string; report: ChainReport | null }[] }[] }[] }>('/api/reforms');
     return { rows: d.reforms.flatMap((rf) => rf.indicators.flatMap((i) => i.periods.filter((p) => p.report?.can_act).map((p): VRow => ({
-      key: `reform${p.report!.id}`, kind: 'reform', id: `${i.code}|${p.key}`, title: `${i.code} ${i.name}`, place: `${rf.code} ${rf.title}${p.label ? ` · ${p.label}` : ''}`, stretch: '', ...fromChain(p.report!),
+      key: `reform${p.report!.id}`, kind: 'reform', id: `${i.code}|${p.key}`, title: `${i.show} ${i.name}`, place: `${rf.code} ${rf.title}${p.label ? ` · ${p.label}` : ''}`, stretch: '', ...fromChain(p.report!),
       facts: facts(['Period', p.label], ['Achieved', p.report!.achieved != null ? `${p.report!.achieved} out of ${p.report!.out_of}` : null]), url: `/api/reforms/reports/${p.report!.id}/decide`,
     })))) };
   } },
   { kind: 'work', may: () => allowedAny('reform.check', 'reform.approve', 'reform.review'), load: async () => {
-    const d = await api<{ more: boolean; reports: (ChainReport & { stretch_code: string; road_name: string | null; ward: number; admin_zone: string; code: string; name: string; reform: string })[] }>('/api/work-reports?mine=1&limit=500');
-    return { more: d.more, rows: d.reports.filter((r) => r.can_act).map((r): VRow => ({ key: `work${r.id}`, kind: 'work', id: String(r.id), title: `${r.code} ${r.name}`, place: `${r.stretch_code}${r.road_name ? ` · ${r.road_name}` : ''} · Ward ${r.ward}`, stretch: r.stretch_code,
+    const d = await api<{ more: boolean; reports: (ChainReport & { stretch_code: string; road_name: string | null; ward: number; admin_zone: string; code: string; show: string; name: string; reform: string })[] }>('/api/work-reports?mine=1&limit=500');
+    return { more: d.more, rows: d.reports.filter((r) => r.can_act).map((r): VRow => ({ key: `work${r.id}`, kind: 'work', id: String(r.id), title: `${r.show} ${r.name}`, place: `${r.stretch_code}${r.road_name ? ` · ${r.road_name}` : ''} · Ward ${r.ward}`, stretch: r.stretch_code,
       ...fromChain(r), facts: facts(['Reform', r.reform]), url: `/api/work-reports/${r.id}/decide` })) };
   } },
   { kind: 'compliance', may: () => allowed('compliance.verify'), load: async () => {
@@ -241,6 +243,7 @@ function Detail({ r, onDone, onStale, onOpenStretch }: { r: VRow; onDone: (label
       {photos === null ? <p className="muted small">Loading photos…</p> : photos.length > 0 && <div className="tv-photos">{photos.map((p, i) => <a key={p} href={`/api/files/${p}`} target="_blank" rel="noreferrer"><img src={`/api/files/${p}`} alt={`Photo ${i + 1}`} loading="lazy" /></a>)}</div>}
       {r.docs.map((d) => <a key={d.id} className="tv-doc" href={`/api/files/${d.id}`} target="_blank" rel="noreferrer">{d.name}</a>)}
       {photos !== null && !photos.length && !r.docs.length && <p className="muted small">No photo or document is attached.</p>}
+      <PartsView parts={r.parts} suggested={r.suggested} result={r.rawResult ?? ''} />
       <ChecksBox checks={r.checks} />
       {(r.steps ?? []).filter((s) => s.step !== 'submitted').map((s, i) => <p key={i} className="small tv-step"><b>{{ checked: 'Super-checked', approved: 'Approved', returned: 'Returned' }[s.step] ?? s.step}</b> by {s.by_name ?? 'someone'}, {fmtTime(s.at)}{s.note ? `: “${s.note}”` : ''}</p>)}
       {r.stretch && <button className="ms-btn sm" onClick={() => onOpenStretch(r.stretch)}>Open work stretch {r.stretch}</button>}

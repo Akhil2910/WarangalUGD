@@ -2,9 +2,10 @@
 import { useEffect, useState } from 'react';
 import { RESULT_SHORT, type ReformResult } from 'shared';
 import { api } from '../api.ts';
+import { ICode } from './Parts.tsx';
 import { fmtDate } from './util.tsx';
 
-interface Row { kind: 'project' | 'work'; id: number; code: string; name: string; reform: string; place: string; result: ReformResult; result_label: string; evidence: number; observation: boolean; submitted_at: string | null; reviewed_at: string | null; reviewed_by: string | null; days_to_verify: number }
+interface Row { kind: 'project' | 'work'; id: number; code: string; show: string; was: string; name: string; reform: string; place: string; result: ReformResult; result_label: string; evidence: number; observation: boolean; submitted_at: string | null; reviewed_at: string | null; reviewed_by: string | null; days_to_verify: number }
 interface Data { totals: { verified: number; complied: number; partial: number; not_complied: number; na: number; avg_days: number | null }; reports: Row[] }
 
 export function VerifiedPage({ onOpenStretch }: { onOpenStretch: (code: string) => void }) {
@@ -46,7 +47,7 @@ export function VerifiedPage({ onOpenStretch }: { onOpenStretch: (code: string) 
                 <tbody>
                   {d.reports.map((r) => (
                     <tr key={`${r.kind}${r.id}`}>
-                      <td><span className="ms-code soft">{r.code}</span> <span className="small">{r.name}</span><div className="muted small">{r.reform} · {r.kind === 'project' ? 'Project' : 'Work stretch'}</div></td>
+                      <td><ICode i={r} cls="ms-code soft" /> <span className="small">{r.name}</span><div className="muted small">{r.reform} · {r.kind === 'project' ? 'Project' : 'Work stretch'}</div></td>
                       <td className="small">{r.kind === 'work' ? <button className="ms-link" onClick={() => onOpenStretch(r.place)}>{r.place}</button> : (r.place || 'Once')}</td>
                       <td><span className={`rf-res ${r.result}`}>{RESULT_SHORT[r.result]}</span>{r.observation && <div className="small rf-obs">With observations</div>}</td>
                       <td className="r">{r.evidence}</td>

@@ -307,7 +307,7 @@ export function registerAdmin(app: FastifyInstance, db: Db) {
       // the Draft 11 lists (not in use yet) and the service standards; the values start as proposals of the new ULB
       const dcols = 'code, grp, name, theme, reform, earlier, kfw, checked_on, period, starts, work_stage, records, reviews, verifies, why, rule, records_used, measure, combine, nothing_due, evidence, sort';
       await t(`INSERT INTO draft_indicators (ulb_id, ${dcols}) SELECT $1, ${dcols} FROM draft_indicators WHERE ulb_id = 1`, [ulb]);
-      const pcols = 'indicator, no, what, measure, pass_mark, pass_type, threshold, effect, records, to_confirm, active';
+      const pcols = 'indicator, no, what, measure, pass_mark, pass_type, threshold, effect, records, to_confirm, active, stages';
       await t(`INSERT INTO indicator_parts (ulb_id, ${pcols}) SELECT $1, ${pcols} FROM indicator_parts WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO service_standards (ulb_id, code, area, standard, basis, used_by, sort) SELECT $1, code, area, standard, basis, used_by, sort FROM service_standards WHERE ulb_id = 1`, [ulb]);
       await t(`INSERT INTO service_standard_values (ulb_id, code, value, status, note)

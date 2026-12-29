@@ -33,11 +33,11 @@ export interface Indicator { id: number; kind: IndicatorKind; code: string; refo
 /** A stage of the works (the Stages master). "throughout" stages hold checks made all through the works. */
 export interface WorkStage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
 
-// ---------------- the Draft 11 lists (loaded, not in use until the change-over is approved) ----------------
+// ---------------- the Draft 11 lists (in use from the change-over day, see combined.ts) ----------------
 /** What a part does to the result: counts toward the status, raises an issue, is shown only, or has no record yet. */
 export type PartEffect = 'status' | 'flag' | 'report' | 'none';
 export const PART_EFFECT: Record<PartEffect, string> = { status: 'Counts toward the status', flag: 'Raises an issue only', report: 'Shown with the result only', none: 'No record covers it yet' };
-export interface IndicatorPart { indicator: string; no: number; what: string; measure: string; pass_mark: string; pass_type: string; threshold: string; effect: PartEffect; records: string; to_confirm: boolean; active: boolean }
+export interface IndicatorPart { indicator: string; no: number; what: string; measure: string; pass_mark: string; pass_type: string; threshold: string; effect: PartEffect; records: string; to_confirm: boolean; active: boolean; /** work stages at which it is asked; empty = every stage the indicator is checked at */ stages: number[] }
 export interface DraftIndicator {
   code: string; grp: 'W' | 'P'; name: string; theme: string; reform: string; /** codes under which reports have been made so far */ earlier: string[]; kfw: string; checked_on: string; period: string; starts: string; work_stage: string;
   records: string; reviews: string; verifies: string; why: string; rule: string; records_used: string; measure: string; combine: string; nothing_due: string; evidence: string; in_use: boolean;

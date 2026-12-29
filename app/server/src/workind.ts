@@ -12,7 +12,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { indiaDate, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PeriodStatus, type ReportStatus, type Role, type WorkStage } from 'shared';
+import { indiaDate, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
@@ -21,6 +21,7 @@ import { cur } from './ulbctx.ts';
 import { openAction } from './actions.ts';
 import { evidenceChecks } from './evidence.ts';
 import { closeStageClocks, timedItems } from './timed.ts';
+import { combined, findingOf, liveIndicators, partsBody, readParts } from './combined.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
@@ -41,6 +42,9 @@ export async function indicatorsOf(q: Q, kind: 'project' | 'work' | null, all = 
      WHERE ulb_id = ${U()} ${kind ? `AND kind = '${kind}'` : ''} ${all ? '' : 'AND active'} ORDER BY reform, code, stage_no NULLS FIRST, sort`);
   return rows.map((r) => ({ ...r, id: Number(r.id), weight: r.weight === null || r.weight === undefined ? null : Number(r.weight) }));
 }
+
+/** The combined-list code and name of each earlier code, for the masters. */
+const linksOf = async (q: Q) => Object.fromEntries((await q<{ code: string; name: string; earlier: string[] }>(`SELECT code, name, earlier FROM draft_indicators WHERE ulb_id = ${U()}`)).flatMap((d) => d.earlier.map((e) => [e, { code: d.code, name: d.name }])));
 
 /** The roles of this ULB that have an action (from the permission grid, or the role's defaults). */
 async function editorsOf(q: Q, action: Action): Promise<string[]> {
@@ -66,7 +70,7 @@ const SUGGEST: Record<string, number> = Object.fromEntries(STAGES.map((s, i) => 
 // ---------------- reports ----------------
 interface RepRow {
   id: string; stretch_code: string; indicator_id: string; result: string; note: string; files: { id: string; name: string; kind: string }[];
-  status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown;
+  status: ReportStatus; observation: boolean; submitted_by: string; submitted_at: unknown; parts: PartRecord[]; suggested: ReformResult | null;
 }
 interface StepRow { report_id: string; step: string; note: string; by_user: string; by_name: string | null; by_role: string | null; at: unknown }
 
@@ -86,7 +90,7 @@ function shape(r: RepRow, steps: StepRow[], u: SessionUser | null, checks: Evide
   const allowed = !!u && !!next && has(u, next.action);
   return {
     id: Number(r.id), indicator_id: Number(r.indicator_id), result: r.result, note: r.note, files: r.files, status: r.status, status_label: REPORT_STATUS[r.status].label,
-    observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
+    parts: r.parts ?? [], suggested: r.suggested, observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
     can_act: allowed && !tookPart,
     blocked_reason: allowed && tookPart ? 'You took an earlier step on this report; another person must take this one.' : '',
     checks, flags: checks.filter((c) => !c.ok).length,
@@ -109,7 +113,7 @@ async function openSkips(q: Q) {
 export async function stretchWork(q: Q, u: SessionUser, code: string) {
   const st = await loadStretch(q, code);
   const stages = await stagesOf(q, true);
-  const inds = await indicatorsOf(q, 'work', true);
+  const inds = await liveIndicators(q, 'work', true);
   const stageNo = (st as unknown as { work_stage: number | null }).work_stage ?? firstStage(stages);
   const reps = await q<RepRow>(`SELECT * FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 ORDER BY id DESC`, [code]);
   const steps = await stepsFor(q, reps.map((r) => r.id));
@@ -119,7 +123,7 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
   for (const r of shaped) if (!latest.has(r.indicator_id)) latest.set(r.indicator_id, r);
   const area = inArea(u, st);
   const canReport = has(u, 'reform.report') && area;
-  const row = (i: Indicator) => {
+  const row = (i: (typeof inds)[number]) => {
     const r = latest.get(i.id) ?? null;
     const status: PeriodStatus = r ? r.status : 'not_reported';
     return {
@@ -147,7 +151,7 @@ export async function stretchWork(q: Q, u: SessionUser, code: string) {
 /** Counts for each work indicator (row = an indicator at a stage): stretches it is due on, and where their reports are. */
 export async function workSummary(q: Q) {
   const stages = await stagesOf(q, true);
-  const inds = await indicatorsOf(q, 'work');
+  const inds = await liveIndicators(q, 'work');
   const first = firstStage(stages);
   const perStage = await q<{ work_stage: number; n: string }>(
     `SELECT coalesce(work_stage, ${first}) AS work_stage, count(*) AS n FROM stretches WHERE ulb_id = ${U()} AND deleted_at IS NULL AND NOT hidden GROUP BY 1`);
@@ -165,7 +169,7 @@ export async function workSummary(q: Q) {
     const c = (f: (l: (typeof mine)[number]) => boolean) => mine.filter(f).length;
     const reportedNow = c((l) => l.status !== 'returned' && dueAt(i, Number(l.work_stage), stages));
     return {
-      id: i.id, code: i.code, reform: i.reform, stage_no: i.stage_no, stage_label: st?.label ?? '', name: i.name, checked: i.checked,
+      id: i.id, code: i.code, show: i.show, was: i.was, reform: i.reform, stage_no: i.stage_no, stage_label: st?.label ?? '', name: i.name, checked: i.checked,
       due, to_report: Math.max(0, due - reportedNow),
       submitted: c((l) => l.status === 'submitted'), checked_n: c((l) => l.status === 'checked'), approved: c((l) => l.status === 'approved'),
       reviewed: c((l) => l.status === 'reviewed'), returned: c((l) => l.status === 'returned'),
@@ -206,7 +210,7 @@ export async function workTasks(q: Q, u: SessionUser) {
 
 // ---------------- schemas ----------------
 const fileRef = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), name: z.string().max(200).default(''), kind: z.enum(['photo', 'document']) });
-const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]) });
+const reportBody = z.object({ result: z.enum(['pass', 'partial', 'fail', 'na']), note: z.string().trim().max(3000).default(''), files: z.array(fileRef).max(10).default([]), parts: partsBody });
 const decideBody = z.object({ decision: z.enum(['forward', 'return', 'observation']), note: z.string().trim().max(2000).default('') });
 const manyBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(500), note: z.string().trim().max(2000).default('') });
 const stageMove = z.object({ to: z.number().int().min(0).max(99), note: z.string().trim().max(1000).default(''), explanation: z.string().trim().max(1000).default(''),
@@ -242,7 +246,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- masters ----------
   app.get('/api/masters', async (req) => ({
-    reforms: REFORMS, stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), can_edit: has(req.user!, 'reform.masters'),
+    reforms: REFORMS, stages: await stagesOf(q, true), indicators: await indicatorsOf(q, null, true), links: await linksOf(q), can_edit: has(req.user!, 'reform.masters'),
     editors: await editorsOf(q, 'reform.masters'),
   }));
 
@@ -361,17 +365,18 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
       const st = await loadStretch(t, code, true);
       if (!has(u, 'reform.report')) throw new HttpError(403, 'The PIU Officer reports work indicators.');
       if (!inArea(u, st)) throw new HttpError(403, 'This stretch is outside your area.');
-      const [ind] = await indicatorsOf(t, 'work').then((x) => x.filter((i) => i.id === Number(req.params.id)));
+      const [ind] = await liveIndicators(t, 'work').then((x) => x.filter((i) => i.id === Number(req.params.id)));
       if (!ind) throw new HttpError(404, 'Work indicator not found.');
       const stages = await stagesOf(t, true);
       const stageNo = (st as unknown as { work_stage: number | null }).work_stage ?? firstStage(stages);
       if (!dueAt(ind, stageNo, stages)) throw new HttpError(400, 'This work indicator is not checked at the stretch\'s current work stage.');
+      const { parts, suggested } = readParts(ind.parts, b.parts, b.result, b.note);
       const prev = await t<{ status: ReportStatus }>(`SELECT status FROM work_reports WHERE ulb_id = ${U()} AND stretch_code = $1 AND indicator_id = $2 ORDER BY id DESC LIMIT 1`, [code, ind.id]);
       if (prev[0] && IN_CHAIN.includes(prev[0].status)) throw new HttpError(409, `A report on this is already going through (${REPORT_STATUS[prev[0].status].label.toLowerCase()}).`);
       for (const f of b.files) if (!(await t(`SELECT 1 FROM files WHERE id = $1 AND ulb_id = ${U()}`, [f.id])).length) throw new HttpError(400, 'An attached file was not found. Attach it again.');
       const [r] = await t<{ id: string }>(
-        `INSERT INTO work_reports (ulb_id, stretch_code, indicator_id, result, note, files, submitted_by) VALUES (${U()},$1,$2,$3,$4,$5,$6) RETURNING id`,
-        [code, ind.id, b.result, b.note, JSON.stringify(b.files), u.id]);
+        `INSERT INTO work_reports (ulb_id, stretch_code, indicator_id, result, note, files, submitted_by, parts, suggested) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7::jsonb,$8) RETURNING id`,
+        [code, ind.id, b.result, b.note, JSON.stringify(b.files), u.id, JSON.stringify(parts), suggested]);
       await t('INSERT INTO work_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'submitted', b.note, u.id]);
       return { ok: true, id: Number(r.id) };
     });
@@ -379,7 +384,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
 
   // ---------- the chain ----------
   async function decide(t: Q, u: SessionUser, id: number, decision: 'forward' | 'return' | 'observation', note: string) {
-    const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string }>(`SELECT id, status, result, note, stretch_code, indicator_id FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
+    const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string; parts: PartRecord[] }>(`SELECT id, status, result, note, stretch_code, indicator_id, parts FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
     if (!r) throw new HttpError(404, 'Report not found.');
     const next = NEXT[r.status];
     if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
@@ -402,7 +407,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     // an approved Not complied / Partially complied finding gets a corrective action
     if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
       const [ind] = await t<{ code: string; reform: string; critical: boolean }>('SELECT code, reform, critical FROM indicator_master WHERE id = $1', [r.indicator_id]);
-      if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: '', result: r.result, finding: r.note, critical: ind.critical, by: u.id });
+      if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: '', result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
     }
     return next.to;
   }
@@ -456,12 +461,13 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
        JOIN indicator_master i ON i.id = r.indicator_id WHERE ${where.join(' AND ')} ORDER BY r.id DESC LIMIT ${limit + 1}`, args);
     const steps = await stepsFor(q, rows.slice(0, limit).map((r) => r.id));
     const ck = await evidenceChecks(q, rows.slice(0, limit).map((r) => ({ key: `w${r.id}`, files: r.files, stretch_code: r.stretch_code, submitted_at: r.submitted_at })));
+    const cb = await combined(q);
     return {
       more: rows.length > limit,
       reports: rows.slice(0, limit).map((r) => ({
         ...shape(r, steps.get(String(r.id)) ?? [], u, ck.get(`w${r.id}`)),
         stretch_code: r.stretch_code, road_name: r.road_name, admin_zone: r.admin_zone, ward: r.ward, work_stage: r.work_stage,
-        code: r.code, name: r.name, stage_no: r.stage_no, reform: r.reform,
+        code: r.code, ...cb.show(r.code, r.name), stage_no: r.stage_no, reform: r.reform,
       })),
     };
   });

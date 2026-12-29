@@ -6,7 +6,7 @@ import { Modal } from './Modal.tsx';
 import { fmtDate, fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
 
 interface Act {
-  id: number; ref: string; source: 'project' | 'work'; reform: string; indicator: string; indicator_name: string; stretch_code: string | null; road_name: string | null;
+  id: number; ref: string; source: 'project' | 'work'; reform: string; indicator: string; indicator_was: string; indicator_name: string; stretch_code: string | null; road_name: string | null;
   period: string; result: ReformResult; finding: string; severity: ActionSeverity; owner_id: string | null; owner_name: string | null; due_date: string;
   status: ActionStatus; status_label: string; overdue: boolean; ageing: number; closure_note: string; closure_files: Uploaded[];
   can: { manage: boolean; done: boolean; close: boolean; reopen: boolean };
@@ -65,7 +65,7 @@ export function ActionsPage({ focus, onOpenStretch, onChanged }: { focus?: Actio
                   {d.actions.map((a) => (
                     <tr key={a.id} className={`click ${a.overdue ? 'late' : ''}`} onClick={() => setOpen(a.id)}>
                       <td><b>{a.ref}</b></td>
-                      <td><span className="ms-code soft">{a.indicator}</span> <span className="small">{a.indicator_name}</span><div className="muted small">{a.reform} · {RESULT_SHORT[a.result]}</div></td>
+                      <td><span className="ms-code soft">{a.indicator}</span>{a.indicator_was && <span className="muted small"> earlier {a.indicator_was}</span>} <span className="small">{a.indicator_name}</span><div className="muted small">{a.reform} · {RESULT_SHORT[a.result]}</div></td>
                       <td className="small">{where(a)}</td>
                       <td className="ca-finding">{a.finding || '—'}</td>
                       <td>{sevChip(a.severity)}</td>

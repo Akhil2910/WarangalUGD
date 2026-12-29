@@ -1,8 +1,9 @@
 /** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
 import { useEffect, useMemo, useState } from 'react';
-import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult } from 'shared';
+import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
 import { PassMarks } from './Draft11.tsx';
+import { answersOf, ICode, PartsForm, PartsView, suggestedOf, type Answers } from './Parts.tsx';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
@@ -10,11 +11,11 @@ import { fmtTime, uploadFile, useGps, type Uploaded } from './util.tsx';
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
 interface Report {
   id: number; result: ReformResult; achieved: number | null; out_of: number | null; note: string; files: Uploaded[]; status: PeriodStatus;
-  observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number;
+  observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number; parts?: PartRecord[]; suggested?: ReformResult | null;
 }
-interface Period { key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
-interface Ind { code: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
-export interface WorkSum { id: number; code: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; complied: number; partial: number; not_complied: number }
+interface Period { /** the indicator and period it is stored under (an earlier indicator's, for its reports) */ code: string; period: string; ask: IndicatorPart[]; key: string; label: string; status: PeriodStatus; status_label: string; report: Report | null; can_report: boolean }
+interface Ind { code: string; show: string; was: string; head_key: string; name: string; rule: string; measure: string; freq: IndicatorFreq; periods: Period[]; status: PeriodStatus; status_label: string; head_period: string; result: ReformResult | null }
+export interface WorkSum { id: number; code: string; show: string; was: string; reform: string; stage_no: number; stage_label: string; name: string; checked: string; due: number; to_report: number; submitted: number; checked_n: number; approved: number; reviewed: number; returned: number; complied: number; partial: number; not_complied: number }
 interface Reform { code: string; title: string; summary: string; indicators: Ind[]; work: WorkSum[]; counts: Record<'total' | 'complied' | 'partial' | 'not_complied' | 'waiting' | 'reviewed' | 'returned' | 'not_reported', number> }
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
@@ -90,7 +91,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
   const tally = (k: 'complied' | 'partial' | 'not_complied') => data.reforms.reduce((a, r) => a + r.counts[k], 0) + wsum(work, k);
   const res = { complied: tally('complied'), partial: tally('partial'), not_complied: tally('not_complied') };
   const text = q.trim().toLowerCase();
-  const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.code} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
+  const matches = (r: Reform) => !text || `${r.code} ${r.title} ${r.summary} ${r.indicators.map((i) => `${i.show} ${i.code} ${i.was} ${i.name}`).join(' ')} ${r.work.map((w) => `${w.show} ${w.code} ${w.name}`).join(' ')}`.toLowerCase().includes(text);
   const detail = pick ? data.reforms.find((r) => r.code === pick) ?? null : null;
   const idx = detail ? data.reforms.indexOf(detail) : -1;
   const done = at(4);
@@ -217,10 +218,10 @@ function IndRow({ i, reform, onOpen }: { i: Ind; reform?: Reform; onOpen: () => 
   const obs = i.status === 'reviewed' && i.periods.find((p) => p.report)?.report?.observation;
   return (
     <button className={`rf-ind ${needsMe(i) ? 'mine' : ''}`} onClick={onOpen}>
-      <span className="rf-icode">{i.code}</span>
+      <span className="rf-icode">{i.show}</span>
       <span className="rf-iwhat">
         <span className="rf-iname">{i.name}</span>
-        <span className="muted small">{reform ? `${reform.code} ${reform.title} · ` : ''}{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}</span>
+        <span className="muted small">{reform ? `${reform.code} ${reform.title} · ` : ''}{INDICATOR_FREQ[i.freq]}{i.head_period ? ` · ${i.head_period}` : ''}{i.was && ` · earlier ${i.was}`}</span>
       </span>
       <span className="rf-ires">{i.result && i.status !== 'returned' ? <span className={resChip(i.result)} title={REFORM_RESULT[i.result]}>{RESULT_SHORT[i.result]}</span> : null}</span>
       <span className="rf-steps" title={i.status_label} aria-label={i.status_label}>
@@ -251,7 +252,7 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
         return (
           <button key={c} className="rf-wt-r" onClick={() => onOpen({ indicator: c })}>
             <span className="rf-wt-ind">
-              <span><span className="rf-icode">{c}</span> <b>{at[0].name}</b></span>
+              <span><ICode i={at[0]} /> <b>{at[0].name}</b></span>
               <span className="rf-wstages">{at.map((w) => <span key={w.id} className="rf-wst" title={w.checked}>{w.stage_no} · {w.stage_label}</span>)}</span>
             </span>
             <span data-l="Due now">{n0(s('due'))}</span>
@@ -267,15 +268,15 @@ function WorkTable({ rows, onOpen }: { rows: WorkSum[]; onOpen: (f: { indicator?
 }
 
 function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; reform: Reform; period?: string; onClose: () => void; onDone: () => void }) {
-  const first = ind.periods.find((p) => p.key === period) ?? ind.periods.find((p) => p.report?.can_act || p.status === 'returned') ?? ind.periods.find((p) => p.report) ?? ind.periods[0];
+  const first = ind.periods.find((p) => p.key === period) ?? ind.periods.find((p) => p.report?.can_act || p.status === 'returned') ?? ind.periods.find((p) => p.report) ?? ind.periods.find((p) => p.key === ind.head_key) ?? ind.periods[0];
   const [pk, setPk] = useState(first.key);
   const [reporting, setReporting] = useState(false);
   const p = ind.periods.find((x) => x.key === pk) ?? ind.periods[0];
   const r = p.report;
   return (
-    <Modal size="large" title={<>{ind.code} · {ind.name}</>} onClose={onClose}>
+    <Modal size="large" title={<>{ind.show} · {ind.name}</>} onClose={onClose}>
       <div className="rf-det">
-        <div className="muted small">{reform.code} {reform.title} · {INDICATOR_FREQ[ind.freq]}</div>
+        <div className="muted small">{reform.code} {reform.title} · {INDICATOR_FREQ[ind.freq]}{ind.was && ` · earlier ${ind.was}`}</div>
         <div className="rf-rule"><span>Pass rule</span><p>{ind.rule}</p></div>
         <div className="rf-rule"><span>How it is measured</span><p>{ind.measure}</p></div>
         {ind.periods.length > 1 && (
@@ -292,11 +293,12 @@ function IndicatorModal({ ind, reform, period, onClose, onDone }: { ind: Ind; re
             {r.files.length > 0 && <div><span>Evidence</span> {r.files.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer">{f.name || f.kind}</a>)}</div>}
           </div>
         )}
+        {r && <PartsView parts={r.parts} suggested={r.suggested} result={r.result} />}
         {r && <ChecksBox checks={r.checks} />}
         {r?.can_act && <Decide report={r} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {p.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{p.status === 'returned' ? 'Report again' : 'Report this indicator'}</button></div>}
-        {reporting && <ReportForm ind={ind} period={p.key} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
+        {reporting && <ReportForm key={p.key} code={p.code} period={p.period} ask={p.ask} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
         {!r && !p.can_report && <p className="muted small">Not reported yet. The PIU Officer reports it.</p>}
       </div>
     </Modal>
@@ -370,9 +372,12 @@ export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 's
 }
 
 /** The PIU's report: result, optional numbers (project indicators), a note and the evidence. */
-export function ReportForm({ ind, code = ind?.code, period, postUrl, numbers = true, onCancel, onDone }: { ind?: Pick<Ind, 'code'>; code?: string; period?: string; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
+export function ReportForm({ code, period, ask = [], postUrl, numbers = true, onCancel, onDone }: { code: string; period?: string; /** the parts to answer, from the change-over on */ ask?: IndicatorPart[]; postUrl?: string; numbers?: boolean; onCancel: () => void; onDone: () => void }) {
   const { gps } = useGps(true); // photos carry the device location, for the location check
   const [result, setResult] = useState<ReformResult | ''>('');
+  const [answers, setAnswers] = useState<Answers>({});
+  const byParts = ask.length > 0;
+  const suggested = suggestedOf(ask, answers);
   const [a, setA] = useState('');
   const [b, setB] = useState('');
   const [note, setNote] = useState('');
@@ -395,24 +400,28 @@ export function ReportForm({ ind, code = ind?.code, period, postUrl, numbers = t
   };
   const num = (s: string) => (s.trim() === '' ? null : Number(s));
   const send = async () => {
+    const open = byParts && answersOf(ask, answers).find((x) => x.counts && !x.answer);
+    if (open) { setMsg(`Answer part ${open.no}.`); return; }
     if (!result) { setMsg('Choose: complied, partially complied, not complied or not applicable.'); return; }
     setBusy(true); setMsg('');
     try {
       const up = files.filter((f) => f.state === 'ok').map((f) => f.up!);
-      if (postUrl) await api(postUrl, { result, note, files: up });
-      else await api(`/api/reforms/indicators/${ind!.code}/report`, { period, result, achieved: num(a), out_of: num(b), note, files: up });
+      const parts = answersOf(ask, answers).map(({ counts: _c, ...x }) => x);
+      if (postUrl) await api(postUrl, { result, note, files: up, parts });
+      else await api(`/api/reforms/indicators/${code}/report`, { period, result, achieved: num(a), out_of: num(b), note, files: up, parts });
       onDone();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
   return (
     <div className="pc-form">
-      {code && <PassMarks code={code} />}
-      <div className="field"><span>Compliance against the rule</span>
+      {byParts ? <PartsForm parts={ask} value={answers} onChange={setAnswers} /> : <PassMarks code={code} />}
+      <div className="field"><span>{byParts ? 'Result' : 'Compliance against the rule'}</span>
+        {byParts && <p className="small pt-sug">{suggested ? <>The answers point to <b>{REFORM_RESULT[suggested]}</b>. You choose the result.{result && result !== suggested ? ' Say in the note why it differs.' : ''}</> : 'Once the parts are answered, the result they point to is shown here.'}</p>}
         <div className="rf-pick">
-          {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip res-${k} ${result === k ? 'on' : ''}`} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}
+          {(Object.keys(REFORM_RESULT) as ReformResult[]).map((k) => <button key={k} className={`chip res-${k} ${result === k ? 'on' : ''} ${suggested === k ? 'sug' : ''}`} aria-pressed={result === k} onClick={() => setResult(k)}>{REFORM_RESULT[k]}</button>)}
         </div>
       </div>
-      {numbers && <><div className="rf-nums">
+      {numbers && !byParts && <><div className="rf-nums">
         <label className="field">Achieved<input type="number" min={0} value={a} onChange={(e) => setA(e.target.value)} /></label>
         <label className="field">Out of<input type="number" min={0} value={b} onChange={(e) => setB(e.target.value)} /></label>
         <span className="rf-pct">{pct(num(a), num(b)) ?? ''}</span>

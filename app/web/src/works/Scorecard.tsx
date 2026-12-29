@@ -1,9 +1,10 @@
 /** Reform scorecard: counts of the results (no score, no weights), what is not reported yet, evidence and open actions. */
 import { Fragment, useEffect, useState } from 'react';
 import { api } from '../api.ts';
+import { ICode } from './Parts.tsx';
 
 interface Tally { complied: number; partial: number; not_complied: number; na: number; not_reported: number; with_evidence: number }
-interface Item { kind: 'project' | 'work'; code: string; name: string; tally: Tally }
+interface Item { kind: 'project' | 'work'; code: string; show: string; was: string; name: string; tally: Tally }
 interface Row { code: string; title: string; tally: Tally; evidence: number | null; indicators: Item[]; actions: { open: number; overdue: number } }
 interface Card { pending: boolean; tally: Tally; evidence: number | null; actions: { open: number; overdue: number }; reforms: Row[] }
 
@@ -54,7 +55,7 @@ export function ScorecardPage({ onActions, onReform }: { onActions: (f: { reform
                     </tr>
                     {open === r.code && r.indicators.map((i) => (
                       <tr key={`${i.kind}${i.code}`} className="sc-ind">
-                        <td><span className="ms-code soft">{i.code}</span> {i.name} <span className="muted small">{i.kind === 'project' ? 'Project' : 'Work stretches'}</span></td>
+                        <td><ICode i={i} cls="ms-code soft" /> {i.name} <span className="muted small">{i.kind === 'project' ? 'Project' : 'Work stretches'}</span></td>
                         <Counts t={i.tally} /><td /><td />
                       </tr>
                     ))}

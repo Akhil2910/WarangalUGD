@@ -7,20 +7,21 @@
  * - WorkSummary: the dashboard panel, by reform and indicator.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { indiaDate, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type PeriodStatus, type ReformResult, type TimedItem } from 'shared';
+import { indiaDate, INDICATOR_FREQ, REFORM_RESULT, REPORT_STATUS, RESULT_SHORT, skippedStages, type EvidenceCheck, type IndicatorFreq, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult, type TimedItem } from 'shared';
 import { api } from '../api.ts';
 import { Modal } from './Modal.tsx';
 import { Icon } from '../ui.tsx';
 import { allowed, allowedAny } from '../perm.ts';
 import { fmtDate, fmtTime } from './util.tsx';
 import { TimedStrip } from './Timed.tsx';
+import { ICode, MonthlySummary, PartsView } from './Parts.tsx';
 import { ChecksBox, Decide, FlagChip, ReportForm, Track, type WorkSum } from './Reforms.tsx';
 
 const n0 = (n: number) => n.toLocaleString('en-IN');
 interface Step { step: string; note: string; by_name: string | null; by_role: string | null; at: string | null }
-interface Rep { id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
+interface Rep { parts?: PartRecord[]; suggested?: ReformResult | null; id: number; indicator_id: number; result: ReformResult; note: string; files: { id: string; name: string; kind: string }[]; status: PeriodStatus; status_label: string; observation: boolean; submitted_at: string | null; steps: Step[]; can_act: boolean; blocked_reason: string; checks?: EvidenceCheck[]; flags?: number }
 interface Stage { no: number; label: string; what: string; records: string; color: string; throughout: boolean; active: boolean }
-interface Ind { id: number; kind: 'project' | 'work'; code: string; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
+interface Ind { id: number; kind: 'project' | 'work'; code: string; show: string; was: string; parts: IndicatorPart[]; reform: string; stage_no: number | null; name: string; checked: string; rule: string; measure: string; recorded_in: string; freq: IndicatorFreq; sort: number; active: boolean }
 interface Due extends Ind { status: PeriodStatus; status_label: string; report: Rep | null; history: Rep[]; can_report: boolean }
 interface Move { id: number; on: string; from_no: number | null; to_no: number; note: string; at: string; by_name: string | null; skipped: number[]; explanation: string; explained_by_name: string | null }
 interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stage: number | null; due: Due[]; earlier: Due[]; timed: TimedItem[]; moves: Move[]; can: { set_stage: boolean; report: boolean; explain: boolean } }
@@ -72,8 +73,8 @@ function IndList({ rows, onOpen }: { rows: Due[]; onOpen: (id: number) => void }
         const mine = !!d.report?.can_act || (d.status === 'returned' && d.can_report);
         return (
           <button key={d.id} className={`wk-row ${mine ? 'mine' : ''}`} onClick={() => onOpen(d.id)}>
-            <span className="rf-icode">{d.code}</span>
-            <span className="wk-what"><b>{d.name}</b><span className="muted small">{d.checked}</span></span>
+            <span className="rf-icode">{d.show}</span>
+            <span className="wk-what"><b>{d.name}</b><span className="muted small">{d.checked}{d.was && ` · earlier ${d.was}`}</span></span>
             <span className="wk-side">
               {d.report && d.status !== 'returned' && <span className={resChip(d.report.result)} title={REFORM_RESULT[d.report.result]}>{RESULT_SHORT[d.report.result]}</span>}
               <Dots status={d.status} />
@@ -161,9 +162,9 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
   const r = ind.history.find((h) => h.id === pick) ?? ind.report;
   const st = stages.find((s) => s.no === ind.stage_no);
   return (
-    <Modal size="large" title={<>{ind.code} · {ind.name}</>} onClose={onClose}>
+    <Modal size="large" title={<>{ind.show} · {ind.name}</>} onClose={onClose}>
       <div className="rf-det">
-        <div className="muted small">{ind.reform} · checked at stage {ind.stage_no} · {st?.label} · work stretch {code}</div>
+        <div className="muted small">{ind.reform}{ind.was && ` · earlier ${ind.was}`} · checked at stage {ind.stage_no} · {st?.label} · work stretch {code}</div>
         <div className="rf-rule"><span>What is checked at this stage</span><p>{ind.checked || '—'}</p></div>
         <details><summary className="small">Pass rule, how it is measured, where it is recorded</summary>
           <div className="rf-rule"><span>Pass rule</span><p>{ind.rule || '—'}</p></div>
@@ -184,11 +185,12 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
             {r.files.length > 0 && <div><span>Evidence</span> {r.files.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer">{f.name || f.kind}</a>)}</div>}
           </div>
         )}
+        {r && <PartsView parts={r.parts} suggested={r.suggested} result={r.result} />}
         {r && <ChecksBox checks={r.checks} />}
         {r?.can_act && r.id === ind.report?.id && <Decide report={r} url={`/api/work-reports/${r.id}/decide`} onDone={onDone} />}
         {r?.blocked_reason && <p className="muted small">{r.blocked_reason}</p>}
         {ind.can_report && !reporting && <div className="row-btns"><button className="btn primary" onClick={() => setReporting(true)}>{ind.status === 'returned' ? 'Report again' : ind.status === 'reviewed' ? 'Report the next check' : 'Report this check'}</button></div>}
-        {reporting && <ReportForm code={ind.code} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
+        {reporting && <ReportForm code={ind.code} ask={ind.parts} postUrl={`/api/stretches/${code}/work/${ind.id}/report`} numbers={false} onCancel={() => setReporting(false)} onDone={() => { setReporting(false); onDone(); }} />}
         {!r && !ind.can_report && <p className="muted small">Not reported yet. The PIU Officer of this area reports it.</p>}
       </div>
     </Modal>
@@ -196,7 +198,7 @@ function WorkModal({ code, ind, stages, onClose, onDone }: { code: string; ind: 
 }
 
 // ======================= the list of stretch reports =======================
-interface Row extends Rep { stretch_code: string; road_name: string | null; admin_zone: string; ward: number; work_stage: number | null; code: string; name: string; stage_no: number; reform: string }
+interface Row extends Rep { stretch_code: string; road_name: string | null; admin_zone: string; ward: number; work_stage: number | null; code: string; show: string; was: string; name: string; stage_no: number; reform: string }
 export interface WorkFilter { indicator?: string; stage?: number; status?: string; reform?: string; mine?: boolean }
 
 export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: WorkFilter | null; onOpen: (code: string) => void; onChanged: () => void; zones: string[] }) {
@@ -209,6 +211,8 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
   useEffect(() => { if (focus) setF(focus); }, [focus]);
+  const [monthly, setMonthly] = useState(false);
+  useEffect(() => { if (focus) setMonthly(false); }, [focus]);
   const [ages, setAges] = useState<Record<string, { n: number; oldest_days: number | null }> | null>(null);
   useEffect(() => { api<{ stages: Stage[]; indicators: WorkSum[] }>('/api/work-summary').then(setSum); api<{ work: Record<string, { n: number; oldest_days: number | null }> }>('/api/reforms/pipeline').then((x) => setAges(x.work)).catch(() => {}); }, [tick]);
   useEffect(() => {
@@ -239,8 +243,12 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
     <div className="page"><div className="rf">
       <div className="rf-top">
         <div><h2>Work-indicator reports</h2><p className="muted small">Reports made on work stretches, at their work stage · each goes PIU → PMU → Commissioner → PDMC</p></div>
-        <label className="rf-search"><Icon name="search" size={16} /><input value={f.q ?? ''} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Stretch code or road" /></label>
+        <div className="ms-seg" role="group" aria-label="Show">
+          <button className={monthly ? '' : 'on'} aria-pressed={!monthly} onClick={() => setMonthly(false)}>Reports</button><button className={monthly ? 'on' : ''} aria-pressed={monthly} onClick={() => setMonthly(true)}>Monthly summary</button>
+        </div>
+        {!monthly && <label className="rf-search"><Icon name="search" size={16} /><input value={f.q ?? ''} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Stretch code or road" /></label>}
       </div>
+      {monthly ? <MonthlySummary onOpen={(indicator) => { setF({ indicator, mine: false }); setMonthly(false); }} /> : <>
       {ages && (
         <div className="wk-pipe">
           {([['submitted', 'Super check', 'PMU Officer'], ['checked', 'Approval', 'Commissioner'], ['approved', 'Review', 'PDMC'], ['returned', 'Returned', 'To the PIU'], ['reviewed', 'Verified', 'Reviewed by PDMC']] as const).map(([k, t, w]) => (
@@ -259,7 +267,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
         </select>
         <select value={f.indicator ?? ''} onChange={(e) => setF({ ...f, indicator: e.target.value || undefined })} aria-label="Indicator">
           <option value="">All work indicators</option>
-          {codes.map((c) => <option key={c} value={c}>{c} · {sum!.indicators.find((i) => i.code === c)!.name.slice(0, 50)}</option>)}
+          {codes.map((c) => { const i = sum!.indicators.find((x) => x.code === c)!; return <option key={c} value={c}>{i.show} · {i.name.slice(0, 50)}</option>; })}
         </select>
         <select value={f.stage ?? ''} onChange={(e) => setF({ ...f, stage: e.target.value === '' ? undefined : Number(e.target.value) })} aria-label="Stage">
           <option value="">All stages</option>
@@ -287,7 +295,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
               <tr key={r.id} className={r.can_act ? 'mine' : ''} onClick={() => onOpen(r.stretch_code)}>
                 <td onClick={(e) => e.stopPropagation()}>{r.can_act && <input type="checkbox" aria-label="Select" checked={picked.has(r.id)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(r.id); else n.delete(r.id); setPicked(n); }} />}</td>
                 <td><b>{r.stretch_code}</b><div className="muted small">{r.road_name || '—'} · Zone {r.admin_zone} · Ward {r.ward}</div></td>
-                <td><span className="rf-icode">{r.code}</span> {r.name}</td>
+                <td><ICode i={r} /> {r.name}</td>
                 <td>{r.stage_no}</td>
                 <td><span className={resChip(r.result)} title={REFORM_RESULT[r.result]}>{RESULT_SHORT[r.result]}</span> <FlagChip n={r.flags} /></td>
                 <td><Dots status={r.status} /><div><span className={chip(r.status)}>{r.status_label}</span></div></td>
@@ -298,6 +306,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
         </table></div>
       )}
       {more && <p className="muted small">Showing the newest 200. Narrow the filter to see others.</p>}
+      </>}
     </div></div>
   );
 }
@@ -334,7 +343,7 @@ export function WorkSummary({ onOpen, onStretch }: { onOpen: (f: WorkFilter) => 
             const s = (k: keyof WorkSum) => at.reduce((a, i) => a + (i[k] as number), 0);
             return (
               <tr key={c} onClick={() => onOpen({ indicator: c })} className="click">
-                <td><span className="rf-icode">{c}</span> {at[0].name}</td>
+                <td><ICode i={at[0]} /> {at[0].name}</td>
                 <td className="small">{at.map((i) => i.stage_no).join(', ')}</td>
                 <td className="wk-num">{s('due').toLocaleString('en-IN')}</td>
                 <td className="wk-num">{s('to_report').toLocaleString('en-IN')}</td>

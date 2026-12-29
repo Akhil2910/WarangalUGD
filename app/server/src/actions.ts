@@ -13,6 +13,7 @@ import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
 import { has } from './perms.ts';
+import { combined, type Combined } from './combined.ts';
 import { cur } from './ulbctx.ts';
 const U = () => Number(cur());
 
@@ -42,15 +43,16 @@ interface Row {
 const dateOf = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? '').slice(0, 10));
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 
-function shape(r: Row, u: SessionUser, today = indiaDate()) {
+function shape(r: Row, u: SessionUser, cb: Combined, today = indiaDate()) {
+  const named = cb.show(r.indicator, r.ind_name ?? '');
   const due = dateOf(r.due_date);
   const opened = (iso(r.created_at) ?? '').slice(0, 10);
   const end = r.status === 'closed' ? (iso(r.closed_at) ?? '').slice(0, 10) : today;
   const manage = has(u, 'action.manage');
   const mineToDo = r.status === 'open' && (r.owner_id ? r.owner_id === u.id : has(u, 'reform.report'));
   return {
-    id: Number(r.id), ref: `CA-${String(r.id).padStart(4, '0')}`, source: r.source, report_id: Number(r.report_id), reform: r.reform, indicator: r.indicator,
-    indicator_name: r.ind_name ?? '', stretch_code: r.stretch_code, road_name: r.road_name, period: r.period, result: r.result, finding: r.finding,
+    id: Number(r.id), ref: `CA-${String(r.id).padStart(4, '0')}`, source: r.source, report_id: Number(r.report_id), reform: r.reform, indicator: named.show, indicator_was: named.was,
+    indicator_name: named.name, stretch_code: r.stretch_code, road_name: r.road_name, period: r.period, result: r.result, finding: r.finding,
     severity: r.severity, owner_id: r.owner_id, owner_name: r.owner_name, due_date: due, status: r.status, status_label: ACTION_STATUS[r.status],
     overdue: r.status !== 'closed' && due < today, ageing: daysBetween(opened, end), done_at: iso(r.done_at), done_by_name: r.done_by_name, closure_note: r.closure_note, closure_files: r.closure_files,
     can: {
@@ -79,9 +81,11 @@ export async function actionTasks(q: Q, u: SessionUser) {
   const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
   const today = indiaDate();
   const mine = await q<Row>(`${SELECT} WHERE a.ulb_id = ${U()} AND a.status = 'open' AND (a.owner_id = $1 OR ($2 AND a.owner_id IS NULL)) ORDER BY a.due_date LIMIT 50`, [u.id, has(u, 'reform.report')]);
+  const cb = await combined(q);
   for (const r of mine) {
+    const named = cb.show(r.indicator, r.ind_name ?? '');
     const due = dateOf(r.due_date);
-    tasks.push({ kind: 'action', tone: due < today ? 'bad' : 'due', title: `Put right: ${r.indicator} ${r.ind_name ?? ''}`.trim(), detail: `CA-${String(r.id).padStart(4, '0')} · ${r.stretch_code ?? (r.period || 'project')} · due ${due}`, due, link: { type: 'action', id: String(r.id) } });
+    tasks.push({ kind: 'action', tone: due < today ? 'bad' : 'due', title: `Put right: ${named.show} ${named.name}`.trim(), detail: `CA-${String(r.id).padStart(4, '0')} · ${r.stretch_code ?? (r.period || 'project')} · due ${due}`, due, link: { type: 'action', id: String(r.id) } });
   }
   if (has(u, 'action.manage') || has(u, 'reform.check')) {
     const [d] = await q<{ n: string; since: unknown }>(`SELECT count(*) AS n, min(done_at) AS since FROM corrective_actions WHERE ulb_id = ${U()} AND status = 'done' AND coalesce(done_by::text, '') <> $1`, [u.id]);
@@ -130,8 +134,9 @@ export function registerActions(app: FastifyInstance, db: Db) {
     const rows = await q<Row>(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY (a.status = 'closed'), a.due_date, a.id LIMIT 500`, args);
     const all = await q<{ status: ActionStatus; severity: ActionSeverity; due_date: unknown }>(`SELECT status, severity, due_date FROM corrective_actions WHERE ulb_id = ${U()}`);
     const today = indiaDate();
+    const cb = await combined(q);
     return {
-      actions: rows.map((r) => shape(r, u, today)),
+      actions: rows.map((r) => shape(r, u, cb, today)),
       totals: {
         open: all.filter((a) => a.status === 'open').length, done: all.filter((a) => a.status === 'done').length,
         overdue: all.filter((a) => a.status !== 'closed' && dateOf(a.due_date) < today).length,
@@ -145,7 +150,7 @@ export function registerActions(app: FastifyInstance, db: Db) {
     const r = await one(q, Number(req.params.id));
     const events = await q<{ kind: string; note: string; detail: Record<string, unknown>; at: unknown; by_name: string | null }>(
       `SELECT e.kind, e.note, e.detail, e.at, us.name AS by_name FROM action_events e LEFT JOIN users us ON us.id = e.by_user WHERE e.action_id = $1 ORDER BY e.at, e.id`, [r.id]);
-    return { action: shape(r, req.user!), events: events.map((e) => ({ ...e, at: iso(e.at) })) };
+    return { action: shape(r, req.user!, await combined(q)), events: events.map((e) => ({ ...e, at: iso(e.at) })) };
   });
 
   /** People an action can be given to (active users of this ULB). */

@@ -1,8 +1,7 @@
 /**
  * The Draft 11 lists (Compliance Indicators and Forms), kept beside the lists in use:
- *  - the 22 indicators and their 101 parts with pass marks. Not in use: nothing is reported against them until the
- *    change-over is approved. Each is linked to the code(s) reports have been made under so far, so the report form
- *    can show the coming pass marks for reference;
+ *  - the 22 indicators and their 101 parts with pass marks, each linked to the code(s) reports are stored under. They
+ *    are used from the change-over day (combined.ts); before it, the report form shows the coming pass marks for reference;
  *  - the service standards: each value is proposed by those who keep the masters and approved by the Commissioner
  *    from a date. Earlier values are kept, so a result can always be read against the value of its day.
  */
@@ -17,7 +16,7 @@ import { cur } from './ulbctx.ts';
 const U = () => Number(cur());
 
 const IND_COLS = 'code, grp, name, theme, reform, earlier, kfw, checked_on, period, starts, work_stage, records, reviews, verifies, why, rule, records_used, measure, combine, nothing_due, evidence, in_use';
-const PART_COLS = 'indicator, no, what, measure, pass_mark, pass_type, threshold, effect, records, to_confirm, active';
+const PART_COLS = 'indicator, no, what, measure, pass_mark, pass_type, threshold, effect, records, to_confirm, active, stages';
 
 export async function draftIndicators(q: Q, earlierCode?: string): Promise<(DraftIndicator & { parts: IndicatorPart[] })[]> {
   const inds = await q<DraftIndicator>(
@@ -50,6 +49,7 @@ const partBody = z.object({
   what: z.string().trim().min(3).max(2000), measure: z.string().trim().max(3000).default(''), pass_mark: z.string().trim().max(1000).default(''),
   pass_type: z.string().trim().max(60).default('As written'), threshold: z.string().trim().max(200).default(''), effect: z.enum(['status', 'flag', 'report', 'none']).default('status'),
   records: z.string().trim().max(1000).default(''), to_confirm: z.boolean().default(false), active: z.boolean().default(true),
+  stages: z.array(z.number().int().min(0).max(99)).max(30).optional(),
 });
 const standardBody = z.object({
   code: z.string().trim().regex(/^SS-\d{2,3}$/, 'Code: SS- and a number, e.g. SS-64.'), area: z.string().trim().max(200).default(''), standard: z.string().trim().min(3).max(1000),
@@ -82,10 +82,22 @@ export function registerDraft11(app: FastifyInstance, db: Db) {
     if (!(await q(`SELECT 1 FROM draft_indicators WHERE ulb_id = ${U()} AND code = $1`, [b.indicator])).length) throw new HttpError(404, 'That indicator is not in the Draft 11 list.');
     const [old] = await q<IndicatorPart>(`SELECT ${PART_COLS} FROM indicator_parts WHERE ulb_id = ${U()} AND indicator = $1 AND no = $2`, [b.indicator, b.no]);
     await q(
-      `INSERT INTO indicator_parts (ulb_id, ${PART_COLS}, updated_by) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       ON CONFLICT (ulb_id, indicator, no) DO UPDATE SET what = $3, measure = $4, pass_mark = $5, pass_type = $6, threshold = $7, effect = $8, records = $9, to_confirm = $10, active = $11, updated_by = $12, updated_at = now()`,
-      [b.indicator, b.no, b.what, b.measure, b.pass_mark, b.pass_type, b.threshold, b.effect, b.records, b.to_confirm, b.active, u.id]);
+      `INSERT INTO indicator_parts (ulb_id, ${PART_COLS}, updated_by) VALUES (${U()},$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$13::jsonb,$12)
+       ON CONFLICT (ulb_id, indicator, no) DO UPDATE SET what = $3, measure = $4, pass_mark = $5, pass_type = $6, threshold = $7, effect = $8, records = $9, to_confirm = $10, active = $11, stages = $13::jsonb, updated_by = $12, updated_at = now()`,
+      [b.indicator, b.no, b.what, b.measure, b.pass_mark, b.pass_type, b.threshold, b.effect, b.records, b.to_confirm, b.active, u.id, JSON.stringify([...new Set(b.stages ?? old?.stages ?? [])].sort((x, y) => x - y))]);
     await audit(db, u.id, old ? 'indicator_part_changed' : 'indicator_part_added', { before: old ?? null, after: b });
+    return { ok: true };
+  });
+
+  /** The name an indicator is shown by in the combined list. */
+  app.post('/api/masters/draft11/name', async (req) => {
+    const u = req.user!;
+    keeper(u);
+    const b = parse(z.object({ code: z.string().regex(/^[WP]-\d\d$/), name: z.string().trim().min(3, 'Write the name.').max(300) }), req.body);
+    const [old] = await q<{ name: string }>(`SELECT name FROM draft_indicators WHERE ulb_id = ${U()} AND code = $1`, [b.code]);
+    if (!old) throw new HttpError(404, 'That indicator is not in the combined list.');
+    await q(`UPDATE draft_indicators SET name = $2, updated_by = $3, updated_at = now() WHERE ulb_id = ${U()} AND code = $1`, [b.code, b.name, u.id]);
+    await audit(db, u.id, 'combined_indicator_renamed', { code: b.code, before: old.name, after: b.name });
     return { ok: true };
   });
 

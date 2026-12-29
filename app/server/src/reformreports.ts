@@ -10,6 +10,7 @@ import { ACTION_SEVERITY, ACTION_STATUS, indiaDate, REFORM_RESULT, REFORMS, type
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
 import { scorecard } from './scorecard.ts';
+import { combined } from './combined.ts';
 import { has } from './perms.ts';
 import { HttpError, audit } from './auth.ts';
 import { cur } from './ulbctx.ts';
@@ -49,8 +50,9 @@ export async function verified(q: Q, f: { kind?: string; result?: string } = {})
        JOIN indicator_master i ON i.id = r.indicator_id
       WHERE r.ulb_id = ${U()} AND r.status = 'reviewed'
      ORDER BY reviewed_at DESC LIMIT 2000`);
+  const cb = await combined(q);
   const all = rows.map((r) => ({
-    kind: r.kind, id: Number(r.id), code: r.code, name: r.name, reform: r.reform, place: r.place, result: r.result, result_label: REFORM_RESULT[r.result],
+    kind: r.kind, id: Number(r.id), code: r.code, ...cb.show(r.code, r.name), reform: r.reform, place: r.place, result: r.result, result_label: REFORM_RESULT[r.result],
     evidence: (r.files ?? []).length, observation: r.observation, submitted_at: iso(r.submitted_at), reviewed_at: iso(r.reviewed_at), reviewed_by: r.reviewed_by,
     days_to_verify: Math.max(0, Math.round((Date.parse(iso(r.reviewed_at) ?? '') - Date.parse(iso(r.submitted_at) ?? '')) / 86400000)),
   }));
@@ -96,12 +98,12 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
   });
   app.get('/api/reports/indicator-compliance.csv', async (req, reply) => {
     guard(req.user!);
-    const s = await scorecard(q);
-    const rows = s.reforms.flatMap((r) => r.indicators.map((i) => [r.code, r.title, i.code, i.name, i.kind === 'project' ? 'Project' : 'Work stretches',
-      i.tally.complied, i.tally.partial, i.tally.not_complied, i.tally.na, i.tally.not_reported, i.tally.with_evidence]));
+    const s = await scorecard(q), on = s.reforms.some((r) => r.indicators.some((i) => i.was));
+    const rows = s.reforms.flatMap((r) => r.indicators.map((i) => [r.code, r.title, i.show, i.name, i.kind === 'project' ? 'Project' : 'Work stretches',
+      i.tally.complied, i.tally.partial, i.tally.not_complied, i.tally.na, i.tally.not_reported, i.tally.with_evidence, ...(on ? [i.was] : [])]));
     await audit(db, req.user!.id, 'report_downloaded', { report: 'indicator-compliance' });
     return send(reply, 'Indicator_compliance', csv(['Reform code', 'Reform', 'Indicator code', 'Indicator', 'Reported for',
-      'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Not reported', 'Results with evidence'], rows));
+      'Complied', 'Partially complied', 'Not complied', 'Not applicable', 'Not reported', 'Results with evidence', ...(on ? ['Earlier code'] : [])], rows));
   });
   app.get('/api/reports/corrective-actions.csv', async (req, reply) => {
     guard(req.user!);
@@ -109,11 +111,12 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
       owner: string | null; due_date: unknown; status: 'open' | 'done' | 'closed'; created_at: unknown; closed_at: unknown; closure_note: string }>(
       `SELECT a.*, o.name AS owner FROM corrective_actions a LEFT JOIN users o ON o.id = a.owner_id WHERE a.ulb_id = ${U()} ORDER BY a.id`);
     const today = indiaDate();
+    const cb = await combined(q);
     const out = rows.map((a) => {
       const due = (a.due_date instanceof Date ? a.due_date.toISOString() : String(a.due_date)).slice(0, 10);
       const opened = iso(a.created_at)?.slice(0, 10) ?? '';
       const end = a.status === 'closed' ? iso(a.closed_at)?.slice(0, 10) ?? today : today;
-      return [`CA-${String(a.id).padStart(4, '0')}`, a.reform, REFORMS.find((r) => r.code === a.reform)?.title ?? '', a.indicator, a.source === 'work' ? a.stretch_code : `Project ${a.period}`.trim(),
+      return [`CA-${String(a.id).padStart(4, '0')}`, a.reform, REFORMS.find((r) => r.code === a.reform)?.title ?? '', cb.show(a.indicator).show, a.source === 'work' ? a.stretch_code : `Project ${a.period}`.trim(),
         a.result === 'fail' ? 'Not complied' : 'Partially complied', a.finding, ACTION_SEVERITY[a.severity], a.owner ?? 'PIU (not assigned)', due, ACTION_STATUS[a.status],
         a.status !== 'closed' && due < today ? 'Yes' : 'No', Math.round((Date.parse(end) - Date.parse(opened)) / 86400000), a.closure_note];
     });
@@ -123,7 +126,7 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
   app.get('/api/reports/verified-compliances.csv', async (req, reply) => {
     guard(req.user!);
     const v = await verified(q);
-    const rows = v.reports.map((r) => [r.kind === 'project' ? 'Project' : 'Work stretch', r.reform, r.code, r.name, r.place, r.result_label, r.evidence, r.observation ? 'Yes' : 'No',
+    const rows = v.reports.map((r) => [r.kind === 'project' ? 'Project' : 'Work stretch', r.reform, r.show, r.name, r.place, r.result_label, r.evidence, r.observation ? 'Yes' : 'No',
       r.submitted_at?.slice(0, 10), r.reviewed_at?.slice(0, 10), r.reviewed_by ?? '', r.days_to_verify]);
     await audit(db, req.user!.id, 'report_downloaded', { report: 'verified-compliances' });
     return send(reply, 'Verified_compliances', csv(['Reported for', 'Reform code', 'Indicator code', 'Indicator', 'Period / stretch', 'Verified result', 'Evidence files', 'PDMC observations',
