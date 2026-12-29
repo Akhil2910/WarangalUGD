@@ -1463,6 +1463,18 @@ table.grid tr.sel { background: #eff6ff; }
 .rf-dring { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 110px; text-align: center; }
 .rf-dsec { padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .rf-dsec .rf-noind { height: auto; margin: 4px 0; }
+.rf-lnote { margin: 2px 0 4px; padding: 9px 12px; border-radius: 8px; background: #fff7ed; color: #7c2d12; font-size: 0.84rem; }
+.rf-lnote .link { padding: 0; font: inherit; }
+.rf-chk { border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+.rf-chk > summary { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; list-style: none; border-radius: 10px; }
+.rf-chk > summary::-webkit-details-marker { display: none; }
+.rf-chk > summary:hover { background: #f1f5ff; }
+.rf-chk[open] > summary { border-bottom: 1px solid #e2e8f0; border-radius: 10px 10px 0 0; background: #f8fafc; }
+.rf-chk > .rf-rule, .rf-chk > .table-wrap { margin: 10px 14px; }
+.rf-chk-n { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: #334155; white-space: nowrap; }
+.rf-chk-n::after { content: '›'; font-size: 1.1rem; color: #64748b; transition: transform 0.15s; }
+.rf-chk[open] .rf-chk-n::after { transform: rotate(90deg); }
+@media (max-width: 640px) { .rf-chk > summary { grid-template-columns: 46px minmax(0, 1fr); } .rf-chk-n { grid-column: 2; } }
 
 .rf-wt { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .rf-wt-h, .rf-wt-r { display: grid; grid-template-columns: minmax(0, 1fr) 80px 80px 90px 80px 90px; gap: 10px; align-items: center; padding: 9px 12px; }
