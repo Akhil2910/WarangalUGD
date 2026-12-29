@@ -46,7 +46,7 @@ const PROJECTS: Project[] = [
 
 const PILLARS = [
   { t: 'Evidence from the field', d: 'Geo-tagged photos and documents recorded where the work is done.', i: I('M4 7h3l2-3h6l2 3h3v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z') },
-  { t: 'Four-step verification', d: 'Every report passes PIU, PMU, the Commissioner and the PDMC — no one takes two steps.', i: I('M9 12l2 2 4-4M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z') },
+  { t: 'Four-step verification', d: 'Every report passes PIU, PMU, the PDMC and the Commissioner — no one takes two steps.', i: I('M9 12l2 2 4-4M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z') },
   { t: 'Reforms and indicators', d: 'Reform indicators with clear pass rules, checked for the project and on every work site.', i: I('M4 19h16M7 16V9M12 16V5M17 16v-4') },
   { t: 'One view for decisions', d: 'Maps, dashboards and task lists that show what is due, late or waiting, and with whom.', i: I('M3 12h4l3-8 4 16 3-8h4') },
 ];
@@ -107,7 +107,7 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
             {PILLARS.map((x) => <div key={x.t} className="ld-pillar"><span className="ld-pillar-ico">{x.i}</span><h3>{x.t}</h3><p>{x.d}</p></div>)}
           </div>
           <ol className="ld-chain">
-            {[['PIU Officer', 'Reports, with evidence'], ['PMU Officer', 'Super check'], ['Commissioner', 'Approves'], ['PDMC', 'Reviews']].map(([a, b], n) => (
+            {[['PIU Officer', 'Reports, with evidence'], ['PMU Officer', 'Super check'], ['PDMC', 'Approves'], ['Commissioner', 'Final approval']].map(([a, b], n) => (
               <li key={a}><span>{n + 1}</span><b>{a}</b><small>{b}</small></li>
             ))}
           </ol>

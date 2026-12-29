@@ -5,7 +5,7 @@
  *  - a work indicator counts once for each work stretch, by its newest counted report there (all its stages together);
  *    "not reported" are the stretches where it is due now and has no counted report.
  * A project indicator with nothing due yet (e.g. before commissioning) is not counted as "not reported".
- * "Counted" reports are those the Commissioner has approved (or the PDMC reviewed); with ?pending=1 also those
+ * "Counted" reports are those with the Commissioner’s final approval; with ?pending=1 also those
  * still going through the chain.
  */
 import type { FastifyInstance } from 'fastify';
@@ -34,7 +34,7 @@ const sum = (list: Tally[]) => list.reduce((a, t) => {
 const evidence = (t: Tally) => { const n = t.complied + t.partial + t.not_complied; return n ? t.with_evidence / n : null; };
 
 export async function scorecard(q: Q, pending = false) {
-  const statuses = pending ? `('submitted','checked','approved','reviewed')` : `('approved','reviewed')`;
+  const statuses = pending ? `('submitted','checked','approved','reviewed')` : `('reviewed')`;
   const inds = await liveIndicators(q, null);
   const stages = await stagesOf(q, true);
   const first = firstStage(stages);

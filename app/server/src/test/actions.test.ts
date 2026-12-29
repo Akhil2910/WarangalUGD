@@ -37,6 +37,7 @@ async function check(name: string, fn: () => Promise<void>) { await fn(); passed
 const piu = await signIn('piu@gwmc.local');
 const pmu = await signIn('pmu@gwmc.local');
 const comm = await signIn('commissioner@gwmc.local');
+const pdmc = await signIn('pgdmc@gwmc.local');
 const aee = await signIn('aee@gwmc.local');
 const insp = await signIn('inspector@gwmc.local');
 const doc = async () => ({ id: (await piu.post('/api/files', { kind: 'document', name: 'proof.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.4\n%t\n').toString('base64') })).json().id as string, name: 'proof.pdf', kind: 'document' as const });
@@ -52,7 +53,7 @@ async function approveProject(code: string, period: string, result: string, note
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id as number;
   assert.equal((await pmu.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
-  assert.equal((await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
+  for (const who of [pdmc, comm]) assert.equal((await who.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
   return id;
 }
 const Q = (i = 0) => reformPeriods('quarterly', indiaDate())[i].key;
@@ -157,7 +158,7 @@ await check('work indicators count once per stretch, and due stretches without a
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id as number;
   await pmu.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
-  await comm.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
+  for (const who of [pdmc, comm]) await who.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
   const after = await s2();
   assert.equal(after.not_complied, before.not_complied + 1);
   assert.equal(after.not_reported, before.not_reported - 1);

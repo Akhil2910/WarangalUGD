@@ -1,7 +1,7 @@
 /**
  * Work indicators and masters.
  * - WorkTab: on a work stretch, its work stage (in order; skips are flagged and explained) and the work indicators due at that stage; each report
- *   goes PIU → PMU → Commissioner → PDMC.
+ *   goes PIU → PMU → PDMC → Commissioner.
  * - WorkReportsPage: every stretch report, filtered; approvers pass many on at once.
  * (Masters are in Masters.tsx.)
  * - WorkSummary: the dashboard panel, by reform and indicator.
@@ -32,7 +32,7 @@ interface Work { code: string; stage_no: number; stages: Stage[]; suggested_stag
 
 const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
-const SHORT = ['PIU', 'PMU', 'Comm.', 'PDMC'];
+const SHORT = ['PIU', 'PMU', 'PDMC', 'Comm.'];
 const STEP_AT: Record<PeriodStatus, number> = { not_due: -1, not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
 function Dots({ status }: { status: PeriodStatus }) {
   const k = STEP_AT[status];
@@ -252,13 +252,13 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
     setMsg(`${x.done} passed on${x.skipped.length ? `; ${x.skipped.length} not: ${[...new Set(x.skipped.map((s) => s.reason))].join(' ')}` : ''}.`);
     setTick((t) => t + 1); onChanged();
   };
-  const verb = (s: PeriodStatus) => (s === 'submitted' ? 'Super-checked: send to the Commissioner' : s === 'checked' ? 'Approve' : 'Reviewed: no observations');
+  const verb = (s: PeriodStatus) => (s === 'submitted' ? 'Super-checked: send to PDMC' : s === 'checked' ? 'Approve: send to the Commissioner' : 'Final approval');
   const pickedRows = (rows ?? []).filter((r) => picked.has(r.id));
   const oneStep = new Set(pickedRows.map((r) => r.status)).size === 1;
   return (
     <div className="page"><div className="rf">
       <div className="rf-top">
-        <div><h2>Work-indicator reports</h2><p className="muted small">Reports made on work stretches, at their work stage · each goes PIU → PMU → Commissioner → PDMC</p></div>
+        <div><h2>Work-indicator reports</h2><p className="muted small">Reports made on work stretches, at their work stage · each goes PIU → PMU → PDMC → Commissioner</p></div>
         <div className="ms-seg" role="group" aria-label="Show">
           <button className={monthly ? '' : 'on'} aria-pressed={!monthly} onClick={() => setMonthly(false)}>Reports</button><button className={monthly ? 'on' : ''} aria-pressed={monthly} onClick={() => setMonthly(true)}>Monthly summary</button>
         </div>
@@ -267,7 +267,7 @@ export function WorkReportsPage({ focus, onOpen, onChanged, zones }: { focus?: W
       {monthly ? <MonthlySummary onOpen={(indicator) => { setF({ indicator, mine: false }); setMonthly(false); }} /> : <>
       {ages && (
         <div className="wk-pipe">
-          {([['submitted', 'Super check', 'PMU Officer'], ['checked', 'Approval', 'Commissioner'], ['approved', 'Review', 'PDMC'], ['returned', 'Returned', 'To the PIU'], ['reviewed', 'Verified', 'Reviewed by PDMC']] as const).map(([k, t, w]) => (
+          {([['submitted', 'Super check', 'PMU Officer'], ['checked', 'Approval', 'PDMC'], ['approved', 'Final approval', 'Commissioner'], ['returned', 'Returned', 'To the PIU'], ['reviewed', 'Verified', 'Approved by the Commissioner']] as const).map(([k, t, w]) => (
             <button key={k} className={`wk-pstep ${k} ${f.status === k ? 'on' : ''}`} onClick={() => setF({ ...f, status: f.status === k ? undefined : k, mine: false })}>
               <b>{ages[k]?.n ?? 0}</b><span>{t}</span><small>{w}</small>
               {k !== 'reviewed' && (ages[k]?.n ?? 0) > 0 && <em className={(ages[k]?.oldest_days ?? 0) > 7 ? 'bad-t' : ''}>Oldest waiting {ages[k]?.oldest_days} day{ages[k]?.oldest_days === 1 ? '' : 's'}</em>}
@@ -340,8 +340,8 @@ export function WorkSummary({ onOpen, onStretch }: { onOpen: (f: WorkFilter) => 
       <header className="wk-dash-h"><h3>Reform work indicators</h3><span className="muted small">on the work stretches · {codes.length} indicators at {d.indicators.length} stage checks</span></header>
       <div className="wk-dash-tiles">
         <button onClick={() => onOpen({ status: 'submitted' })}><b>{tot('submitted')}</b><span>With PMU</span></button>
-        <button onClick={() => onOpen({ status: 'checked' })}><b>{tot('checked_n')}</b><span>With the Commissioner</span></button>
-        <button onClick={() => onOpen({ status: 'approved' })}><b>{tot('approved')}</b><span>With PDMC</span></button>
+        <button onClick={() => onOpen({ status: 'checked' })}><b>{tot('checked_n')}</b><span>With PDMC</span></button>
+        <button onClick={() => onOpen({ status: 'approved' })}><b>{tot('approved')}</b><span>With the Commissioner</span></button>
         <button onClick={() => onOpen({ status: 'returned' })} className={tot('returned') ? 'bad' : ''}><b>{tot('returned')}</b><span>Returned</span></button>
         <button onClick={() => onOpen({ status: 'reviewed' })}><b>{n0(tot('complied'))}</b><span>Complied · {n0(tot('partial'))} partial, {n0(tot('not_complied'))} not complied</span></button>
       </div>

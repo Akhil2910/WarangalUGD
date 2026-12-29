@@ -33,7 +33,7 @@ export function PmuHome({ tasks, name, refresh, onGo, onPage }: { tasks: Task[];
   const kpi = (label: string, n: number | null | undefined, sub: string, go: () => void, cls = '') => (
     <button className="hm-kpi" onClick={go}><span>{label}</span><b className={cls}>{n ?? '…'}</b><small>{sub}</small></button>
   );
-  const steps: [string, string, string, boolean][] = [['returned', 'PIU', 'returned for correction', false], ['submitted', 'You (PMU)', 'super check', true], ['checked', 'Commissioner', 'approval', false], ['approved', 'PDMC', 'review', false]];
+  const steps: [string, string, string, boolean][] = [['returned', 'PIU', 'returned for correction', false], ['submitted', 'You (PMU)', 'super check', true], ['checked', 'PDMC', 'approval', false], ['approved', 'Commissioner', 'final approval', false]];
   const cell = (a: Ages | undefined, k: string) => {
     const x = a?.[k];
     return <td>{x ? <b className={x.n ? '' : 'muted'}>{x.n}</b> : '…'}{x && x.n > 0 && x.oldest_days !== null && <small className={x.oldest_days > 7 ? 'bad-t' : 'muted'}>{x.oldest_days === 0 ? 'since today' : `oldest ${x.oldest_days} day${x.oldest_days === 1 ? '' : 's'}`}</small>}</td>;

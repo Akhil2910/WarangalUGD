@@ -1,7 +1,7 @@
 /**
  * Masters and work indicators (migration 020): the stage list and both indicator lists from the GWMC workbook;
  * adding and changing masters; the work stage of a stretch, in order; the work indicators due at that stage
- * (and the "throughout the works" ones once started); each stretch report going PIU → PMU → Commissioner → PDMC;
+ * (and the "throughout the works" ones once started); each stretch report going PIU → PMU → PDMC → Commissioner;
  * passing many on at once; the reform summary; My tasks; the older 22-item checklist switched off on stretches.
  * Run:  npm run test:workind -w server
  */
@@ -127,7 +127,7 @@ await check('a stretch report: only the PIU, in area, for an indicator due now; 
   assert.equal((await piu.post(`/api/stretches/${CODE}/work/${d.id}/report`, { result: 'pass', files: [await doc()] })).statusCode, 409);
 });
 
-await check('the chain PMU → Commissioner → PDMC in order; returns need a reason; observations at review', async () => {
+await check('the chain PMU → PDMC → Commissioner in order; returns need a reason; observations at the final approval', async () => {
   assert.equal((await comm.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 403);
   assert.equal((await pmu.post(`/api/work-reports/${rid}/decide`, { decision: 'return' })).statusCode, 400);
   assert.equal((await pmu.post(`/api/work-reports/${rid}/decide`, { decision: 'return', note: 'photo of the cut date missing' })).statusCode, 200);
@@ -138,10 +138,14 @@ await check('the chain PMU → Commissioner → PDMC in order; returns need a re
   assert.ok(tasks.tasks.some((t) => t.link.type === 'work' && /returned/.test(t.title)));
   rid = (await piu.post(`/api/stretches/${CODE}/work/${indId}/report`, { result: 'pass', note: 'with the photo', files: [await doc()] })).json().id;
   assert.equal((await pmu.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 200);
-  assert.equal((await pdmc.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 403);
-  assert.equal((await comm.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 200);
-  assert.equal((await pdmc.post(`/api/work-reports/${rid}/decide`, { decision: 'return', note: 'no' })).statusCode, 400);
-  assert.equal((await pdmc.post(`/api/work-reports/${rid}/decide`, { decision: 'observation', note: 'keep the cut-date photo legible' })).statusCode, 200);
+  assert.equal((await comm.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 403);
+  assert.equal((await pdmc.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 200);
+  // the Commissioner may send it back even at the final step; the corrected report starts the chain again
+  assert.equal((await comm.post(`/api/work-reports/${rid}/decide`, { decision: 'return', note: 'photo too dark' })).statusCode, 200);
+  assert.equal((await work()).due.find((x) => x.id === indId)!.status, 'returned');
+  rid = (await piu.post(`/api/stretches/${CODE}/work/${indId}/report`, { result: 'pass', note: 'clearer photo', files: [await doc()] })).json().id;
+  for (const who of [pmu, pdmc]) assert.equal((await who.post(`/api/work-reports/${rid}/decide`, { decision: 'forward' })).statusCode, 200);
+  assert.equal((await comm.post(`/api/work-reports/${rid}/decide`, { decision: 'observation', note: 'keep the cut-date photo legible' })).statusCode, 200);
   d = (await work()).due.find((x) => x.id === indId)!;
   assert.equal(d.status, 'reviewed');
   assert.deepEqual(d.report!.steps.map((s) => s.step), ['submitted', 'checked', 'approved', 'reviewed']);
@@ -200,6 +204,7 @@ await check('results: Complied / Partially complied / Not complied / Not applica
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id as number;
   await pmu.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
+  await pdmc.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
   await comm.post(`/api/work-reports/${id}/decide`, { decision: 'forward' });
   const s = (await piu.get('/api/work-summary')).json() as { indicators: { id: number; partial: number; complied: number; not_complied: number }[] };
   assert.equal(s.indicators.find((x) => x.id === d.id)!.partial, 1);

@@ -1,6 +1,6 @@
 /**
  * The 12 reforms of the Warangal UGD project and their indicators (Pass Rules, Draft 9), with the reporting chain:
- * PIU Officer reports (Level 1) → PMU Officer super-checks → Commissioner approves → PDMC reviews.
+ * PIU Officer reports (Level 1) → PMU Officer super-checks → PDMC approves → Commissioner gives the final approval.
  * The indicators are the GWMC indicator list (Book1.xlsx, 1 December 2026), word for word.
  */
 
@@ -66,12 +66,16 @@ export function skippedStages(from: number, to: number, stages: Pick<WorkStage, 
   return stages.filter((s) => s.active && !s.throughout && s.no > from && s.no < to && !seen.includes(s.no)).map((s) => s.no).sort((a, b) => a - b);
 }
 
-/** The reporting chain. Each step is done by a different person. */
+/**
+ * The reporting chain. Each step is done by a different person. The keys are kept from the first release, when the
+ * Commissioner took the third step and the PDMC the last: 'approved' = passed by the PDMC, 'reviewed' = finally approved.
+ * Likewise 'reform.review' is the PDMC's permission and 'reform.approve' the Commissioner's, so no saved grid changes.
+ */
 export const REFORM_STEPS = [
   { key: 'submitted', label: 'PIU Officer', role: 'Reports (Level 1)', action: 'reform.report' },
   { key: 'checked', label: 'PMU Officer', role: 'Super check', action: 'reform.check' },
-  { key: 'approved', label: 'Commissioner', role: 'Approves', action: 'reform.approve' },
-  { key: 'reviewed', label: 'PDMC', role: 'Reviews', action: 'reform.review' },
+  { key: 'approved', label: 'PDMC', role: 'Approves', action: 'reform.review' },
+  { key: 'reviewed', label: 'Commissioner', role: 'Reviews and gives the final approval', action: 'reform.approve' },
 ] as const;
 export type ReportStatus = 'submitted' | 'checked' | 'approved' | 'reviewed' | 'returned';
 export type PeriodStatus = ReportStatus | 'not_reported' | 'not_due';
@@ -79,11 +83,18 @@ export const REPORT_STATUS: Record<PeriodStatus, { label: string; tone: 'ok' | '
   not_reported: { label: 'Not reported', tone: 'due' },
   not_due: { label: 'Not due yet', tone: 'none' },
   submitted: { label: 'With PMU for super check', tone: 'wait' },
-  checked: { label: 'With the Commissioner for approval', tone: 'wait' },
-  approved: { label: 'Approved · with PDMC for review', tone: 'wait' },
-  reviewed: { label: 'Reviewed by PDMC', tone: 'ok' },
+  checked: { label: 'With PDMC for approval', tone: 'wait' },
+  approved: { label: 'Approved by PDMC · with the Commissioner for final approval', tone: 'wait' },
+  reviewed: { label: 'Approved by the Commissioner', tone: 'ok' },
   returned: { label: 'Returned to the PIU', tone: 'bad' },
 };
+/** Results count, and corrective actions open, only from the Commissioner's final approval. */
+export const isFinal = (status: string) => status === 'reviewed';
+/**
+ * The earlier steps on a report that do not stop this person from taking the next one. A Commissioner who approved a
+ * report under the first order (as the third step) may still give its final approval; the PDMC now takes that step.
+ */
+export const stepsAside = (canApproveFinally: boolean, canApprove: boolean): string[] => (canApproveFinally && !canApprove ? ['returned', 'approved'] : ['returned']);
 /**
  * The result of a report against the indicator's rule. Stored keys: 'pass' = Complied, 'partial' = Partially complied,
  * 'fail' = Not complied, 'na' = Not applicable (the first two keys are kept from the first release; no data is rewritten).

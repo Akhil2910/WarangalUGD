@@ -103,11 +103,11 @@ await check('pipeline: reports waiting at each step, with the oldest wait in day
   assert.equal(p2.project.checked.n, 0);
 });
 
-await check('verified compliances: only reports the PDMC has reviewed, with who signed off and days to verify', async () => {
+await check('verified compliances: only reports with the final approval, with who signed off and days to verify', async () => {
   await pmu.post(`/api/work-reports/${wid}/decide`, { decision: 'forward' });
-  await comm.post(`/api/work-reports/${wid}/decide`, { decision: 'forward' });
-  assert.equal(((await piu.get('/api/reforms/verified')).json() as { totals: { verified: number } }).totals.verified, 0);
   await pdmc.post(`/api/work-reports/${wid}/decide`, { decision: 'forward' });
+  assert.equal(((await piu.get('/api/reforms/verified')).json() as { totals: { verified: number } }).totals.verified, 0);
+  await comm.post(`/api/work-reports/${wid}/decide`, { decision: 'forward' });
   const v = (await piu.get('/api/reforms/verified')).json() as { totals: Record<string, number | null>; reports: { kind: string; code: string; place: string; result_label: string; reviewed_by: string; evidence: number }[] };
   assert.equal(v.totals.verified, 1);
   assert.equal(v.totals.complied, 1);

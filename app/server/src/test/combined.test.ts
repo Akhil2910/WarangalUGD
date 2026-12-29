@@ -114,7 +114,7 @@ await check('from the day: 11 project indicators and the 3 reported for the whol
   assert.equal((await report('R05-S1', { period: '', result: 'pass' })).statusCode, 409);
   const id = (await pi('R05-S2', pmu)).periods.find((p) => p.code === 'R05-S1')!.report!.id;
   assert.equal((await pmu.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
-  assert.equal((await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
+  for (const who of [pdmc, comm]) assert.equal((await who.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 200);
   // the scorecard counts P-08 once, by the earlier report until a new one is approved
   const sc = (await pmu.get('/api/reforms/scorecard')).json() as { reforms: { indicators: { show: string; was: string; tally: { complied: number; not_reported: number } }[] }[] };
   const it = sc.reforms.flatMap((r) => r.indicators).filter((i) => i.show === 'P-08');
@@ -164,7 +164,7 @@ await check('a report by parts: every deciding part answered; numbers decide; a 
   assert.equal((await pmu.post('/api/masters/draft11/parts', { ...old, pass_mark: 'At least 95%', threshold: '95%' })).statusCode, 200);
   assert.equal((await pi('R09-S2', pmu)).periods[0].report!.parts[1].pass_mark, mark);
   // approved: the corrective action names the part, under the combined code
-  for (const who of [pmu, comm]) assert.equal((await who.post(`/api/reforms/reports/${rep.id}/decide`, { decision: 'forward' })).statusCode, 200);
+  for (const who of [pmu, pdmc, comm]) assert.equal((await who.post(`/api/reforms/reports/${rep.id}/decide`, { decision: 'forward' })).statusCode, 200);
   const a = (await pmu.get('/api/actions')).json().actions[0];
   assert.deepEqual([a.indicator, a.indicator_was], ['P-06', 'R09-S2']);
   assert.match(a.finding, /Two were late\nPart 1 not met/);
@@ -207,7 +207,7 @@ await check('monthly summary: approved reports by default, all with "pending"; p
   s = await sum('&pending=1');
   assert.deepEqual([s.reports, s.partial, s.month_result], [1, 1, 'partial']);
   assert.equal(s.parts.find((p) => p.no === 4)!.answer, 'no');
-  for (const who of [pmu, comm]) assert.equal((await who.post(`/api/work-reports/${w1}/decide`, { decision: 'forward' })).statusCode, 200);
+  for (const who of [pmu, pdmc, comm]) assert.equal((await who.post(`/api/work-reports/${w1}/decide`, { decision: 'forward' })).statusCode, 200);
   assert.equal((await sum('')).reports, 1);
   assert.equal(((await pmu.get('/api/work-monthly?month=2020-01')).json() as S).indicators.every((i) => !i.reports), true);
 });

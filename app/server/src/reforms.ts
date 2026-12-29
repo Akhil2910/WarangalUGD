@@ -1,13 +1,13 @@
 /**
  * Reforms: the 12 reforms with their project indicators (the indicator master, Reforms → Masters) and the reports for each
  * period, and a summary of their work indicators (checked on each work stretch, workind.ts).
- * Each report goes PIU Officer (reports, Level 1) → PMU Officer (super check) → Commissioner (approves) → PDMC (reviews).
- * The PMU or the Commissioner may return it to the PIU with a reason; the PDMC records the review, with observations if any.
+ * Each report goes PIU Officer (reports, Level 1) → PMU Officer (super check) → PDMC (approves) → Commissioner (final approval).
+ * Each of the three may return it to the PIU with a reason; the Commissioner may add observations to the final approval.
  * One person never takes two steps on the same report.
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { GATES, indiaDate, periodRange, REFORMS, REPORT_STATUS, reformPeriods, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus } from 'shared';
+import { GATES, indiaDate, periodRange, REFORMS, REPORT_STATUS, isFinal, reformPeriods, stepsAside, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus } from 'shared';
 import { HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { iso, type Q } from './works.ts';
@@ -20,10 +20,11 @@ import { evidenceChecks } from './evidence.ts';
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
+const aside = (u: SessionUser) => stepsAside(has(u, 'reform.approve'), has(u, 'reform.review'));
 const NEXT: Partial<Record<ReportStatus, { action: 'reform.check' | 'reform.approve' | 'reform.review'; to: ReportStatus; who: string }>> = {
   submitted: { action: 'reform.check', to: 'checked', who: 'the PMU Officer' },
-  checked: { action: 'reform.approve', to: 'approved', who: 'the Commissioner' },
-  approved: { action: 'reform.review', to: 'reviewed', who: 'the PDMC' },
+  checked: { action: 'reform.review', to: 'approved', who: 'the PDMC' },
+  approved: { action: 'reform.approve', to: 'reviewed', who: 'the Commissioner' },
 };
 
 interface StepRow { report_id: string; step: string; note: string; by_user: string; by_name: string | null; by_role: string | null; at: unknown }
@@ -49,7 +50,7 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
   const shape = (r: RepRow) => {
     const st = (stepsOf.get(String(r.id)) ?? []).map((s) => ({ step: s.step, note: s.note, by_name: s.by_name, by_role: s.by_role, at: iso(s.at), mine: !!u && s.by_user === u.id }));
     const next = NEXT[r.status];
-    const tookPart = st.some((s) => s.mine && s.step !== 'returned');
+    const tookPart = !!u && st.some((s) => s.mine && !aside(u).includes(s.step));
     return {
       id: Number(r.id), result: r.result, achieved: num(r.achieved), out_of: num(r.out_of), note: r.note, files: r.files, status: r.status, parts: r.parts ?? [], suggested: r.suggested,
       observation: r.observation, submitted_at: iso(r.submitted_at), steps: st.map(({ mine: _m, ...s }) => s),
@@ -87,10 +88,10 @@ export async function reformState(q: Q, u: SessionUser | null, today = indiaDate
       ...rf, indicators, work: work.filter((w) => w.reform === rf.code),
       counts: {
         total: indicators.length,
-        // results count once the Commissioner has approved the report
-        complied: indicators.filter((i) => i.result === 'pass' && (i.status === 'approved' || i.status === 'reviewed')).length,
-        partial: indicators.filter((i) => i.result === 'partial' && (i.status === 'approved' || i.status === 'reviewed')).length,
-        not_complied: indicators.filter((i) => i.result === 'fail' && (i.status === 'approved' || i.status === 'reviewed')).length,
+        // results count once the Commissioner has given the final approval
+        complied: indicators.filter((i) => i.result === 'pass' && isFinal(i.status)).length,
+        partial: indicators.filter((i) => i.result === 'partial' && isFinal(i.status)).length,
+        not_complied: indicators.filter((i) => i.result === 'fail' && isFinal(i.status)).length,
         waiting: count((s) => s === 'submitted' || s === 'checked' || s === 'approved'),
         reviewed: count((s) => s === 'reviewed'),
         returned: count((s) => s === 'returned'),
@@ -110,7 +111,7 @@ export async function reformTasks(q: Q, u: SessionUser) {
   for (const rf of st.reforms) for (const ind of rf.indicators) for (const p of ind.periods) {
     const what = `${ind.show} ${ind.name}${p.label ? `, ${p.label}` : ''}`;
     if (p.report?.can_act) {
-      const verb = { submitted: 'Super-check', checked: 'Approve', approved: 'Review' }[p.report.status as 'submitted'] ?? 'Act on';
+      const verb = { submitted: 'Super-check', checked: 'Approve', approved: 'Final approval' }[p.report.status as 'submitted'] ?? 'Act on';
       tasks.push({ kind: 'reform', tone: 'wait', title: `${verb}: ${what}`, detail: `${rf.code} ${rf.title}`, due: null, link: { type: 'reform', code: ind.code, period: p.key } });
     } else if (p.status === 'returned' && p.can_report) {
       tasks.push({ kind: 'reform', tone: 'bad', title: `Report again: ${what}`, detail: 'Returned to the PIU', due: null, link: { type: 'reform', code: ind.code, period: p.key } });
@@ -189,25 +190,24 @@ export function registerReforms(app: FastifyInstance, db: Db) {
       const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; indicator: string; period: string; parts: PartRecord[] }>(`SELECT id, status, result, note, indicator, period, parts FROM reform_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [Number(req.params.id)]);
       if (!r) throw new HttpError(404, 'Report not found.');
       const next = NEXT[r.status];
-      if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
+      if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report already has its final approval.' : 'This report was returned to the PIU.');
       if (!has(u, next.action)) throw new HttpError(403, `This step is for ${next.who}.`);
-      const mine = await t(`SELECT 1 FROM reform_steps WHERE report_id = $1 AND by_user = $2 AND step <> 'returned'`, [r.id, u.id]);
+      const mine = await t(`SELECT 1 FROM reform_steps WHERE report_id = $1 AND by_user = $2 AND step <> ALL($3::text[])`, [r.id, u.id, aside(u)]);
       if (mine.length) throw new HttpError(403, 'You took an earlier step on this report; another person must take this one.');
       if (b.decision === 'return') {
-        if (r.status === 'approved') throw new HttpError(400, 'The PDMC reviews an approved report; record observations instead of returning it.');
         if (!b.note) throw new HttpError(400, 'Give the reason for returning it, so the PIU can correct it.');
         await t(`UPDATE reform_reports SET status = 'returned' WHERE id = $1`, [r.id]);
         await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'returned', b.note, u.id]);
         return { ok: true, status: 'returned' };
       }
       if (b.decision === 'observation') {
-        if (r.status !== 'approved') throw new HttpError(400, 'Observations are recorded at the PDMC review.');
+        if (r.status !== 'approved') throw new HttpError(400, 'Observations are recorded with the final approval.');
         if (!b.note) throw new HttpError(400, 'Write the observations.');
       }
       await t('UPDATE reform_reports SET status = $2, observation = $3 WHERE id = $1', [r.id, next.to, b.decision === 'observation']);
       await t('INSERT INTO reform_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, b.note, u.id]);
-      // an approved Not complied / Partially complied finding gets a corrective action
-      if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
+      // a finally approved Not complied / Partially complied finding gets a corrective action
+      if (isFinal(next.to) && (r.result === 'fail' || r.result === 'partial')) {
         const [ind] = await t<{ id: string; reform: string; critical: boolean }>(`SELECT id, reform, critical FROM indicator_master WHERE ulb_id = ${U()} AND code = $1 ORDER BY kind, active DESC, id LIMIT 1`, [r.indicator]);
         if (ind) await openAction(t, { source: 'project', report_id: Number(r.id), reform: ind.reform, indicator: r.indicator, indicator_id: Number(ind.id), stretch_code: null, period: r.period, result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
       }

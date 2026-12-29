@@ -32,11 +32,11 @@ export const ACTIONS = [
   { key: 'materials.receive', group: 'Materials', label: 'Record material received at the site store' },
   { key: 'materials.verify', group: 'Materials', label: 'Verify material receipts and do the stock check' },
   { key: 'materials.settings', group: 'Materials', label: 'Change the material list, norms, wastage allowances and start date' },
-  // reforms (indicator reports: PIU → PMU → Commissioner → PDMC)
+  // reforms (indicator reports: PIU → PMU → PDMC → Commissioner)
   { key: 'reform.report', group: 'Reforms', label: 'Report reform indicators (PIU, Level 1)' },
   { key: 'reform.check', group: 'Reforms', label: 'Super-check reform indicator reports (PMU)' },
-  { key: 'reform.approve', group: 'Reforms', label: 'Approve reform indicator reports (Commissioner)' },
-  { key: 'reform.review', group: 'Reforms', label: 'Review approved reform indicator reports (PDMC)' },
+  { key: 'reform.approve', group: 'Reforms', label: 'Give the final approval on reform indicator reports (Commissioner)' },
+  { key: 'reform.review', group: 'Reforms', label: 'Approve super-checked reform indicator reports (PDMC)' },
   { key: 'reform.masters', group: 'Reforms', label: 'Add and change the masters: stages, project indicators, work indicators' },
   { key: 'office.record', group: 'Compliance', label: 'Keep the office records (consultations, environment, PIU staff and training, design check, O&M checklist)' },
   { key: 'office.approve', group: 'Compliance', label: 'Approve office records (operations manual, design check, O&M checklist)' },

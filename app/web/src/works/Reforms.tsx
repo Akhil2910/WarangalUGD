@@ -1,4 +1,4 @@
-/** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → Commissioner → PDMC. */
+/** Reforms: the 12 reforms with their indicators; an indicator report goes PIU → PMU → PDMC → Commissioner. */
 import { useEffect, useMemo, useState } from 'react';
 import { INDICATOR_FREQ, REFORM_RESULT, REFORM_STEPS, REPORT_STATUS, RESULT_SHORT, ROLE_LABEL, type EvidenceCheck, type IndicatorFreq, type IndicatorPart, type PartRecord, type PeriodStatus, type ReformResult } from 'shared';
 import { api } from '../api.ts';
@@ -23,16 +23,16 @@ const chip = (s: PeriodStatus) => `pchip ${REPORT_STATUS[s].tone}`;
 const resChip = (r: ReformResult) => `rf-res ${r}`;
 const pct = (a: number | null, b: number | null) => (a !== null && b ? `${Math.round((a / b) * 1000) / 10}%` : null);
 
-/** Where a report is in the chain: the step it waits at (0 PIU … 3 PDMC, 4 done). */
+/** Where a report is in the chain: the step it waits at (0 PIU … 3 Commissioner, 4 done). */
 const STEP_AT: Record<PeriodStatus, number> = { not_due: -1, not_reported: 0, returned: 0, submitted: 1, checked: 2, approved: 3, reviewed: 4 };
-const SHORT = ['PIU', 'PMU', 'Comm.', 'PDMC'];
+const SHORT = ['PIU', 'PMU', 'PDMC', 'Comm.'];
 type Stage = 'all' | 'mine' | 0 | 1 | 2 | 3 | 4;
 const STAGES: { key: 0 | 1 | 2 | 3 | 4; title: string; who: string }[] = [
   { key: 0, title: 'To report', who: 'PIU Officer · Level 1' },
   { key: 1, title: 'Super check', who: 'PMU Officer' },
-  { key: 2, title: 'Approval', who: 'Commissioner' },
-  { key: 3, title: 'Review', who: 'PDMC' },
-  { key: 4, title: 'Done', who: 'Reviewed by PDMC' },
+  { key: 2, title: 'Approval', who: 'PDMC' },
+  { key: 3, title: 'Final approval', who: 'Commissioner' },
+  { key: 4, title: 'Done', who: 'Approved by the Commissioner' },
 ];
 const needsMe = (i: Ind) => i.periods.some((p) => p.report?.can_act || (p.status === 'returned' && p.can_report));
 const n0 = (n: number) => n.toLocaleString('en-IN');
@@ -48,14 +48,14 @@ function standing(r: Reform, mine: number): { tone: 'bad' | 'due' | 'wait' | 'ok
   const wChain = wsum(r.work, 'submitted') + wsum(r.work, 'checked_n') + wsum(r.work, 'approved');
   if (r.counts.waiting + wChain) return { tone: 'wait', label: `${r.counts.waiting + wChain} in approval` };
   if (r.indicators.length && r.counts.not_due === r.indicators.length && !wsum(r.work, 'to_report')) return { tone: 'none', label: 'Nothing due yet' };
-  if (r.indicators.length && r.counts.reviewed + r.counts.not_due === r.indicators.length) return { tone: 'ok', label: 'All reviewed' };
+  if (r.indicators.length && r.counts.reviewed + r.counts.not_due === r.indicators.length) return { tone: 'ok', label: 'All approved' };
   return { tone: 'due', label: 'To report' };
 }
 
 /** Share done: project indicators reviewed; for a reform with only work indicators, the share of due stretch checks reported. */
 function progress(r: Reform) {
   const now = r.indicators.length - r.counts.not_due;
-  if (now) return { v: r.counts.reviewed / now, label: `${r.counts.reviewed}/${now} reviewed` };
+  if (now) return { v: r.counts.reviewed / now, label: `${r.counts.reviewed}/${now} approved` };
   const due = wsum(r.work, 'due');
   if (!due) return { v: 0, label: r.work.length || r.indicators.length ? 'Nothing due yet' : '—' };
   return { v: (due - wsum(r.work, 'to_report')) / due, label: `${n0(due - wsum(r.work, 'to_report'))}/${n0(due)} checks reported` };
@@ -109,7 +109,7 @@ export function ReformsPage({ focus, pickReform, onChanged, onOpenWork, onMaster
           <div>
             <span className="rf-kicker">Reform monitoring</span>
             <h2>Reforms</h2>
-            <p>{data.reforms.length} reforms, tracked through project indicators reported each period and work indicators checked on every work stretch. Each report passes PIU Officer → PMU Officer → Commissioner → PDMC.</p>
+            <p>{data.reforms.length} reforms, tracked through project indicators reported each period and work indicators checked on every work stretch. Each report passes PIU Officer → PMU Officer → PDMC → Commissioner.</p>
           </div>
           <div className="rf-hero-btns">
             <button className="rf-hbtn" onClick={() => onOpenWork({})}><Icon name="works" size={16} /> Work-indicator reports</button>
@@ -234,7 +234,7 @@ function IndRow({ i, reform, onOpen }: { i: Ind; reform?: Reform; onOpen: () => 
         })}
       </span>
       <span className="rf-istat">
-        <span className={chip(i.status)}>{obs ? 'Reviewed · observations' : i.status_label}</span>
+        <span className={chip(i.status)}>{obs ? 'Approved · observations' : i.status_label}</span>
         {needsMe(i) && <span className="rf-yours">Your turn</span>}
         <FlagChip n={i.periods.find((p) => p.report)?.report?.flags} />
       </span>
@@ -359,16 +359,16 @@ export function Decide({ report, url, onDone }: { report: Pick<Report, 'id' | 's
     try { await api(url ?? `/api/reforms/reports/${report.id}/decide`, { decision, note }); onDone(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
   const isReview = report.status === 'approved';
-  const forward = report.status === 'submitted' ? 'Super-checked: send to the Commissioner' : report.status === 'checked' ? 'Approve' : 'Reviewed: no observations';
+  const forward = report.status === 'submitted' ? 'Super-checked: send to PDMC' : report.status === 'checked' ? 'Approve: send to the Commissioner' : 'Final approval';
   return (
     <div className="pc-form">
-      <label className="field">{isReview ? 'Observations (needed to record observations)' : 'Remark (needed to return it)'}
+      <label className="field">{isReview ? 'Reason or observations (needed to return it, or to approve with observations)' : 'Remark (needed to return it)'}
         <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={isReview ? 'What should be looked into' : 'What was checked, or what to correct'} />
       </label>
       {msg && <p className="error">{msg}</p>}
       <div className="row-btns">
-        {isReview ? <button className="btn" disabled={busy} onClick={() => go('observation')}>Record observations</button>
-          : <button className="btn danger" disabled={busy} onClick={() => go('return')}>Return to the PIU</button>}
+        <button className="btn danger" disabled={busy} onClick={() => go('return')}>Return to the PIU</button>
+        {isReview && <button className="btn" disabled={busy} onClick={() => go('observation')}>Approve with observations</button>}
         <button className="btn primary" disabled={busy} onClick={() => go('forward')}>{forward}</button>
       </div>
     </div>

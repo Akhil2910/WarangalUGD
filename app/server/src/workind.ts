@@ -7,12 +7,12 @@
  *
  * Work indicators are checked on each work stretch. Each stretch has a work stage, set by hand from the stage list
  * ("stage.set"). The work indicators of that stage, and those of the "throughout the works" stages once the stretch
- * has started, are due on it. Each report goes PIU Officer (reports) → PMU Officer (super check) → Commissioner
- * (approves) → PDMC (reviews), as for project indicators; one person never takes two steps on the same report.
+ * has started, are due on it. Each report goes PIU Officer (reports) → PMU Officer (super check) → PDMC (approves) → Commissioner
+ * (final approval), as for project indicators; one person never takes two steps on the same report.
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { addDays, indiaDate, periodRange, REFORMS, REPORT_STATUS, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus, type Role, type WorkStage } from 'shared';
+import { addDays, indiaDate, periodRange, REFORMS, REPORT_STATUS, isFinal, stepsAside, ROLE_LABEL, skippedStages, STAGES, type Action, type EvidenceCheck, type Indicator, type PartRecord, type PeriodStatus, type ReformResult, type ReportStatus, type Role, type WorkStage } from 'shared';
 import { audit, HttpError, type SessionUser } from './auth.ts';
 import type { Db } from './db.ts';
 import { codeOf, inArea, iso, loadStretch, type Q } from './works.ts';
@@ -25,10 +25,11 @@ import { combined, findingOf, liveIndicators, openRow, partsBody, readParts, str
 const U = () => Number(cur());
 
 /** Which permission takes the next step on a report in this status, and the status it moves to. */
+const aside = (u: SessionUser) => stepsAside(has(u, 'reform.approve'), has(u, 'reform.review'));
 export const NEXT: Partial<Record<ReportStatus, { action: 'reform.check' | 'reform.approve' | 'reform.review'; to: ReportStatus; who: string }>> = {
   submitted: { action: 'reform.check', to: 'checked', who: 'the PMU Officer' },
-  checked: { action: 'reform.approve', to: 'approved', who: 'the Commissioner' },
-  approved: { action: 'reform.review', to: 'reviewed', who: 'the PDMC' },
+  checked: { action: 'reform.review', to: 'approved', who: 'the PDMC' },
+  approved: { action: 'reform.approve', to: 'reviewed', who: 'the Commissioner' },
 };
 const IN_CHAIN: ReportStatus[] = ['submitted', 'checked', 'approved'];
 
@@ -87,7 +88,7 @@ async function stepsFor(q: Q, ids: string[]) {
 function shape(r: RepRow, steps: StepRow[], u: SessionUser | null, checks: EvidenceCheck[] = []) {
   const st = steps.map((s) => ({ step: s.step, note: s.note, by_name: s.by_name, by_role: s.by_role, at: iso(s.at), mine: !!u && s.by_user === u.id }));
   const next = NEXT[r.status];
-  const tookPart = st.some((s) => s.mine && s.step !== 'returned');
+  const tookPart = !!u && st.some((s) => s.mine && !aside(u).includes(s.step));
   const allowed = !!u && !!next && has(u, next.action);
   return {
     id: Number(r.id), indicator_id: Number(r.indicator_id), result: r.result, note: r.note, files: r.files, status: r.status, status_label: REPORT_STATUS[r.status].label,
@@ -198,7 +199,7 @@ export async function workSummary(q: Q) {
     const due = perStage.filter((r) => open(Number(r.work_stage))).reduce((a, r) => a + Number(r.n), 0);
     const now = new Set(mine.filter((l) => l.period === month && l.status !== 'returned' && open(Number(l.work_stage))).map((l) => l.stretch_code));
     const c = (s: ReportStatus) => mine.filter((l) => l.status === s).length;
-    const results = newest(mine.filter((l) => l.status === 'approved' || l.status === 'reviewed'), (l) => l.stretch_code);
+    const results = newest(mine.filter((l) => isFinal(l.status)), (l) => l.stretch_code);
     const n = (r: ReformResult) => results.filter((l) => l.result === r).length;
     return { id: i.id, code: i.code, show: i.show, was: i.was, reform: i.reform, stage_no: i.stage_no, stage_label: 'Every month while work is open', monthly: true, name: i.name, checked: i.checked, due, to_report: Math.max(0, due - now.size),
       submitted: c('submitted'), checked_n: c('checked'), approved: c('approved'), reviewed: c('reviewed'), returned: c('returned'), complied: n('pass'), partial: n('partial'), not_complied: n('fail') };
@@ -215,9 +216,9 @@ export async function workSummary(q: Q) {
       due, to_report: Math.max(0, due - reportedNow),
       submitted: c((l) => l.status === 'submitted'), checked_n: c((l) => l.status === 'checked'), approved: c((l) => l.status === 'approved'),
       reviewed: c((l) => l.status === 'reviewed'), returned: c((l) => l.status === 'returned'),
-      complied: c((l) => l.result === 'pass' && (l.status === 'approved' || l.status === 'reviewed')),
-      partial: c((l) => l.result === 'partial' && (l.status === 'approved' || l.status === 'reviewed')),
-      not_complied: c((l) => l.result === 'fail' && (l.status === 'approved' || l.status === 'reviewed')),
+      complied: c((l) => l.result === 'pass' && isFinal(l.status)),
+      partial: c((l) => l.result === 'partial' && isFinal(l.status)),
+      not_complied: c((l) => l.result === 'fail' && isFinal(l.status)),
     }];
   });
 }
@@ -244,13 +245,13 @@ async function monthMissing(q: Q) {
 
 export async function workTasks(q: Q, u: SessionUser) {
   const tasks: { kind: string; tone: 'bad' | 'due' | 'wait'; title: string; detail: string; due: string | null; link: Record<string, string>; n?: number; since?: string | null }[] = [];
-  const steps: [ReportStatus, string][] = [['submitted', 'Super-check'], ['checked', 'Approve'], ['approved', 'Review']];
+  const steps: [ReportStatus, string][] = [['submitted', 'Super-check'], ['checked', 'Approve'], ['approved', 'Final approval']];
   for (const [status, verb] of steps) {
     const next = NEXT[status]!;
     if (!has(u, next.action)) continue;
     const [r] = await q<{ n: string }>(
       `SELECT count(*) AS n FROM work_reports r JOIN stretches st ON st.code = r.stretch_code AND st.ulb_id = r.ulb_id AND st.deleted_at IS NULL AND NOT st.hidden WHERE r.ulb_id = ${U()} AND r.status = $1
-         AND NOT EXISTS (SELECT 1 FROM work_steps s WHERE s.report_id = r.id AND s.by_user = $2 AND s.step <> 'returned')`, [status, u.id]);
+         AND NOT EXISTS (SELECT 1 FROM work_steps s WHERE s.report_id = r.id AND s.by_user = $2 AND s.step <> ALL($3::text[]))`, [status, u.id, aside(u)]);
     const n = Number(r.n);
     if (n) tasks.push({ kind: 'work', tone: 'wait', title: `${verb}: ${n} work-indicator report${n === 1 ? '' : 's'} on work stretches`, detail: REPORT_STATUS[status].label, due: null, n, link: { type: 'work', status } });
   }
@@ -466,25 +467,24 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     const [r] = await t<{ id: string; status: ReportStatus; result: string; note: string; stretch_code: string; indicator_id: string; period: string; parts: PartRecord[] }>(`SELECT id, status, result, note, stretch_code, indicator_id, period, parts FROM work_reports WHERE id = $1 AND ulb_id = ${U()} FOR UPDATE`, [id]);
     if (!r) throw new HttpError(404, 'Report not found.');
     const next = NEXT[r.status];
-    if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report is already reviewed.' : 'This report was returned to the PIU.');
+    if (!next) throw new HttpError(409, r.status === 'reviewed' ? 'This report already has its final approval.' : 'This report was returned to the PIU.');
     if (!has(u, next.action)) throw new HttpError(403, `This step is for ${next.who}.`);
-    if ((await t(`SELECT 1 FROM work_steps WHERE report_id = $1 AND by_user = $2 AND step <> 'returned'`, [r.id, u.id])).length)
+    if ((await t(`SELECT 1 FROM work_steps WHERE report_id = $1 AND by_user = $2 AND step <> ALL($3::text[])`, [r.id, u.id, aside(u)])).length)
       throw new HttpError(403, 'You took an earlier step on this report; another person must take this one.');
     if (decision === 'return') {
-      if (r.status === 'approved') throw new HttpError(400, 'The PDMC reviews an approved report; record observations instead of returning it.');
       if (!note) throw new HttpError(400, 'Give the reason for returning it, so the PIU can correct it.');
       await t(`UPDATE work_reports SET status = 'returned' WHERE id = $1`, [r.id]);
       await t('INSERT INTO work_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, 'returned', note, u.id]);
       return 'returned';
     }
     if (decision === 'observation') {
-      if (r.status !== 'approved') throw new HttpError(400, 'Observations are recorded at the PDMC review.');
+      if (r.status !== 'approved') throw new HttpError(400, 'Observations are recorded with the final approval.');
       if (!note) throw new HttpError(400, 'Write the observations.');
     }
     await t('UPDATE work_reports SET status = $2, observation = $3 WHERE id = $1', [r.id, next.to, decision === 'observation']);
     await t('INSERT INTO work_steps (report_id, step, note, by_user) VALUES ($1, $2, $3, $4)', [r.id, next.to, note, u.id]);
-    // an approved Not complied / Partially complied finding gets a corrective action
-    if (next.to === 'approved' && (r.result === 'fail' || r.result === 'partial')) {
+    // a finally approved Not complied / Partially complied finding gets a corrective action
+    if (isFinal(next.to) && (r.result === 'fail' || r.result === 'partial')) {
       const [ind] = await t<{ code: string; reform: string; critical: boolean }>('SELECT code, reform, critical FROM indicator_master WHERE id = $1', [r.indicator_id]);
       if (ind) await openAction(t, { source: 'work', report_id: Number(r.id), reform: ind.reform, indicator: ind.code, indicator_id: Number(r.indicator_id), stretch_code: r.stretch_code, period: r.period, result: r.result, finding: findingOf(r.note, r.parts), critical: ind.critical, by: u.id });
     }
@@ -529,7 +529,7 @@ export function registerWorkIndicators(app: FastifyInstance, db: Db) {
     if (f.q) where.push(`(s.code ILIKE ${arg(`%${f.q}%`)} OR coalesce(s.road_name, '') ILIKE $${args.length})`);
     if (f.mine === '1') {
       const st = (Object.entries(NEXT) as [ReportStatus, NonNullable<(typeof NEXT)[ReportStatus]>][]).filter(([, n]) => has(u, n.action)).map(([k]) => k);
-      const ors = [st.length ? `(r.status = ANY(${arg(st)}::text[]) AND NOT EXISTS (SELECT 1 FROM work_steps w WHERE w.report_id = r.id AND w.by_user = ${arg(u.id)} AND w.step <> 'returned'))` : ''];
+      const ors = [st.length ? `(r.status = ANY(${arg(st)}::text[]) AND NOT EXISTS (SELECT 1 FROM work_steps w WHERE w.report_id = r.id AND w.by_user = ${arg(u.id)} AND w.step <> ALL(${arg(aside(u))}::text[])))` : ''];
       if (has(u, 'reform.report')) ors.push(`r.status = 'returned'`);
       where.push(`(${ors.filter(Boolean).join(' OR ') || 'false'})`);
     }

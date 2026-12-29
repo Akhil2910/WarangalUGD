@@ -40,9 +40,10 @@ type FileRef = { id: string; name: string; kind: string };
 const split = (files: FileRef[]) => ({ photos: files.filter((f) => f.kind === 'photo').map((f) => f.id), docs: files.filter((f) => f.kind !== 'photo').map((f) => ({ id: f.id, name: f.name || 'Document' })) });
 const facts = (...x: [string, unknown][]) => x.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => [k, String(v)] as [string, string]);
 const res = (r: string) => ({ label: REFORM_RESULT[r as ReformResult] ?? r, tone: ({ pass: 'ok', partial: 'due', fail: 'bad' } as const)[r as 'pass'] ?? ('none' as const) });
-const chain = (status: string): Choice[] => (status === 'approved'
-  ? [{ label: 'Record observations', decision: 'observation', needsNote: true }, { label: 'Reviewed: no observations', decision: 'forward', tone: 'primary' }]
-  : [{ label: 'Return to the PIU', decision: 'return', needsNote: true, tone: 'danger' }, { label: status === 'submitted' ? 'Checked: send to the Commissioner' : 'Approve', decision: 'forward', tone: 'primary' }]);
+const chain = (status: string): Choice[] => [
+  { label: 'Return to the PIU', decision: 'return', needsNote: true, tone: 'danger' },
+  ...(status === 'approved' ? [{ label: 'Approve with observations', decision: 'observation', needsNote: true }] : []),
+  { label: status === 'submitted' ? 'Checked: send to PDMC' : status === 'checked' ? 'Approve: send to the Commissioner' : 'Final approval', decision: 'forward', tone: 'primary' }];
 const pair = (yes: string, a: string, no: string, b: string): Choice[] => [{ label: no, decision: b, needsNote: true, tone: 'danger' }, { label: yes, decision: a, tone: 'primary' }];
 
 interface ChainReport { parts?: PartRecord[]; suggested?: ReformResult | null; id: number; result: string; note: string; files: FileRef[]; status: string; submitted_at: string | null; can_act: boolean; checks?: EvidenceCheck[]; achieved?: number | null; out_of?: number | null; steps: NonNullable<VRow['steps']> }

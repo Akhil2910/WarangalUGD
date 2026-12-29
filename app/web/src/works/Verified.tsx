@@ -1,4 +1,4 @@
-/** Verified compliances: every report the PDMC has reviewed (fully verified), with who signed off and how long it took. */
+/** Verified compliances: every report with the Commissioner’s final approval (fully verified), with who signed off and how long it took. */
 import { useEffect, useState } from 'react';
 import { RESULT_SHORT, type ReformResult } from 'shared';
 import { api } from '../api.ts';
@@ -23,7 +23,7 @@ export function VerifiedPage({ onOpenStretch }: { onOpenStretch: (code: string) 
   return (
     <div className="page"><div className="sc">
       <div className="sc-head">
-        <div><span className="ms-kicker">Reports</span><h2>Verified compliances</h2><p className="muted small">Reports that have passed all four steps — PIU, PMU super check, Commissioner approval and PDMC review — and so count as verified compliance.</p></div>
+        <div><span className="ms-kicker">Reports</span><h2>Verified compliances</h2><p className="muted small">Reports that have passed all four steps — PIU, PMU super check, PDMC approval and the Commissioner’s final approval — and so count as verified compliance.</p></div>
         <a className="ms-btn" href="/api/reports/verified-compliances.csv" download>⭳ Download (Excel CSV)</a>
       </div>
       {!d ? <p className="muted">Loading…</p> : (
@@ -41,9 +41,9 @@ export function VerifiedPage({ onOpenStretch }: { onOpenStretch: (code: string) 
           </div>
           <section className="ms-card sc-card">
             <div className="sc-card-h"><h3>Verified reports</h3><span className="muted small">Newest first</span></div>
-            {!d.reports.length ? <p className="ms-empty">Nothing verified yet. A report counts here once the PDMC has reviewed it.</p> : (
+            {!d.reports.length ? <p className="ms-empty">Nothing verified yet. A report counts here once the Commissioner has given the final approval.</p> : (
               <div className="table-wrap"><table className="ms-table">
-                <thead><tr><th>Indicator</th><th>Period / stretch</th><th>Verified result</th><th className="r">Evidence</th><th>Reviewed by</th><th>Reviewed on</th><th className="r">Days to verify</th></tr></thead>
+                <thead><tr><th>Indicator</th><th>Period / stretch</th><th>Verified result</th><th className="r">Evidence</th><th>Final approval by</th><th>Approved on</th><th className="r">Days to verify</th></tr></thead>
                 <tbody>
                   {d.reports.map((r) => (
                     <tr key={`${r.kind}${r.id}`}>

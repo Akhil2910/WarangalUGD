@@ -35,7 +35,7 @@ export const ROLE_DUTY: Record<Role, string> = {
   contractor: 'Updates work status, records compliances with photos, reports issues on own works.',
   piu_officer: 'Implementation: draws work stretches, updates work, records compliances, resolves issues and grievances, utilities.',
   pmu_officer: 'Reviews, verifies compliances and approves or rejects restorations. Does not update work.',
-  pgdmc_officer: 'Reviews and monitors everything. Signs off serious incidents and opens restricted cases for TUFIDC; changes nothing else.',
+  pgdmc_officer: 'Reviews and monitors everything. Approves reform reports after the super check. Signs off serious incidents and opens restricted cases for TUFIDC; changes nothing else.',
   finance: 'Tracks progress and compliance (dashboard, works, compliance). No citizen personal data.',
   system_admin: 'Sets up and runs the system for this ULB: users, roles and permissions, settings.',
   super_admin: 'Sets up ULBs and their System Admins across the state.',

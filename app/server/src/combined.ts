@@ -8,7 +8,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { addDays, indiaDate, judgePart, partDue, periodByParts, periodRange, REPORT_STATUS, type MetPart, type PeriodStatus, type ProjectDates, type ReportStatus, type WorkCycle, type WorkStage, partCounts, partNumbers, partsAsked, REFORM_RESULT, suggestResult, type Indicator, type IndicatorPart, type PartAnswer, type PartInput, type PartRecord, type ReformResult, type Shown } from 'shared';
+import { addDays, indiaDate, judgePart, partDue, periodByParts, periodRange, REPORT_STATUS, isFinal, type MetPart, type PeriodStatus, type ProjectDates, type ReportStatus, type WorkCycle, type WorkStage, partCounts, partNumbers, partsAsked, REFORM_RESULT, suggestResult, type Indicator, type IndicatorPart, type PartAnswer, type PartInput, type PartRecord, type ReformResult, type Shown } from 'shared';
 import { audit, HttpError } from './auth.ts';
 import type { Db } from './db.ts';
 import type { Q } from './works.ts';
@@ -171,7 +171,7 @@ export async function monthly(q: Q, month: string, pending = false) {
   const whole = [...new Set(inds.filter((i) => i.cycle === 'project').map((i) => i.code))];
   if (whole.length) rows.push(...(await q<{ code: string; status: string; result: ReformResult; parts: PartRecord[] }>(
     `SELECT DISTINCT ON (indicator) indicator AS code, status, result, parts FROM reform_reports WHERE ulb_id = ${U()} AND status <> 'returned' AND period = $1 AND indicator = ANY($2::text[]) ORDER BY indicator, id DESC`, [month, whole])).map((r) => ({ ...r, stretch_code: '' })));
-  const settled = (s: string) => s === 'approved' || s === 'reviewed';
+  const settled = isFinal;
   const codes = [...new Set(inds.filter((i) => i.active || rows.some((r) => r.code === i.code)).map((i) => i.code))];
   const indicators = codes.map((code) => {
     const { show, was, name, reform } = inds.find((i) => i.code === code)!;

@@ -2,7 +2,7 @@
  * Reform outputs:
  *  - pipeline ages: for each step of the chain, how many reports wait there and how long the oldest has waited
  *    (days since its last step), for project and work-indicator reports;
- *  - verified compliances: reports the PDMC has reviewed (fully verified), with who signed off and days to verify;
+ *  - verified compliances: reports with the Commissioner’s final approval (fully verified), with who signed off and days to verify;
  *  - CSV downloads (open in Excel): reform scorecard, indicator-wise compliance, corrective actions, verified compliances.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -129,7 +129,7 @@ export function registerReformReports(app: FastifyInstance, db: Db) {
     const rows = v.reports.map((r) => [r.kind === 'project' ? 'Project' : 'Work stretch', r.reform, r.show, r.name, r.kind === 'work' && r.period ? `${r.place}, ${r.period}` : r.place, r.result_label, r.evidence, r.observation ? 'Yes' : 'No',
       r.submitted_at?.slice(0, 10), r.reviewed_at?.slice(0, 10), r.reviewed_by ?? '', r.days_to_verify]);
     await audit(db, req.user!.id, 'report_downloaded', { report: 'verified-compliances' });
-    return send(reply, 'Verified_compliances', csv(['Reported for', 'Reform code', 'Indicator code', 'Indicator', 'Period / stretch', 'Verified result', 'Evidence files', 'PDMC observations',
+    return send(reply, 'Verified_compliances', csv(['Reported for', 'Reform code', 'Indicator code', 'Indicator', 'Period / stretch', 'Verified result', 'Evidence files', 'Commissioner’s observations',
       'Reported on', 'Reviewed on', 'Reviewed by', 'Days to verify'], rows));
   });
 }

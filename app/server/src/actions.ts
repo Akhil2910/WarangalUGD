@@ -1,5 +1,5 @@
 /**
- * Corrective actions. Every Not complied or Partially complied report gets one when the Commissioner approves it
+ * Corrective actions. Every Not complied or Partially complied report gets one when the Commissioner gives its final approval
  * (project indicators and work indicators alike). It has a severity, a due date (by severity), and an owner set by
  * the PMU or the Commissioner ("action.manage"). The owner — or the PIU when no owner is set — marks it done with a
  * note and evidence; then someone with "action.manage" or the PMU's super-check right closes it, or reopens it with a

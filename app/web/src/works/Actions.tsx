@@ -38,7 +38,7 @@ export function ActionsPage({ focus, onOpenStretch, onChanged }: { focus?: Actio
     <div className="page"><div className="sc">
       <div className="sc-head">
         <a className="ms-btn" href="/api/reports/corrective-actions.csv" download>⭳ Download (Excel CSV)</a>
-        <div><span className="ms-kicker">Assurance</span><h2>Corrective actions</h2><p className="muted small">Every Not complied or Partially complied finding gets an action once the Commissioner approves the report: an owner, a due date by severity, and closure with evidence checked by another person. Overdue actions escalate to the PMU and the Commissioner.</p></div>
+        <div><span className="ms-kicker">Assurance</span><h2>Corrective actions</h2><p className="muted small">Every Not complied or Partially complied finding gets an action once the Commissioner gives the report its final approval: an owner, a due date by severity, and closure with evidence checked by another person. Overdue actions escalate to the PMU and the Commissioner.</p></div>
       </div>
       {!d ? <p className="muted">Loading…</p> : (
         <>

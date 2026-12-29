@@ -1,5 +1,5 @@
 /**
- * Reforms: 12 reform cards with the indicators from the GWMC list; a report goes PIU → PMU → Commissioner → PDMC;
+ * Reforms: 12 reform cards with the indicators from the GWMC list; a report goes PIU → PMU → PDMC → Commissioner;
  * returns, observations, who may take each step, one person never takes two steps, My tasks.
  * Run:  npm run test:reforms -w server
  */
@@ -84,21 +84,25 @@ await check('steps in order: the Commissioner and PDMC cannot act before the PMU
   assert.equal((await ind('R02-S1', comm)).periods[0].report!.can_act, false);
 });
 
-await check('PMU super-checks, Commissioner approves, PDMC reviews; each step recorded with who', async () => {
+await check('PMU super-checks, PDMC approves, the Commissioner gives the final approval; each step recorded with who', async () => {
   let r = await pmu.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward', note: 'Staff list seen' });
   assert.equal(r.json().status, 'checked');
   assert.equal((await pmu.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 403);
-  r = await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' });
+  assert.equal((await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 403); // the PDMC comes first
+  assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'observation', note: 'x' })).statusCode, 400);
+  r = await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' });
   assert.equal(r.json().status, 'approved');
-  assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'return', note: 'x' })).statusCode, 400);
-  assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'observation' })).statusCode, 400);
-  r = await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'observation', note: 'Field-day logs to be attached next quarter' });
+  assert.equal((await state()).reforms.find((x) => x.code === 'R02')!.counts.complied, 0); // counts only from the final approval
+  assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 403);
+  assert.equal((await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'return' })).statusCode, 400); // needs a reason
+  assert.equal((await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'observation' })).statusCode, 400);
+  r = await comm.post(`/api/reforms/reports/${id}/decide`, { decision: 'observation', note: 'Field-day logs to be attached next quarter' });
   assert.equal(r.json().status, 'reviewed');
   const p = (await ind('R02-S1')).periods[0];
   assert.equal(p.status, 'reviewed');
   assert.equal(p.report!.observation, true);
   assert.deepEqual(p.report!.steps.map((s) => s.step), ['submitted', 'checked', 'approved', 'reviewed']);
-  assert.deepEqual(p.report!.steps.map((s) => s.by_role), ['piu_officer', 'pmu_officer', 'commissioner', 'pgdmc_officer']);
+  assert.deepEqual(p.report!.steps.map((s) => s.by_role), ['piu_officer', 'pmu_officer', 'pgdmc_officer', 'commissioner']);
   assert.equal((await pdmc.post(`/api/reforms/reports/${id}/decide`, { decision: 'forward' })).statusCode, 409);
   const rf = (await state()).reforms.find((x) => x.code === 'R02')!;
   assert.equal(rf.counts.complied, 1);
@@ -125,7 +129,7 @@ await check('a return needs a reason, goes back to the PIU, shows in My tasks, a
 await check('a person given two roles cannot take two steps on one report', async () => {
   // give the PMU officer the approve permission too: they still cannot approve what they super-checked
   await db.query(`INSERT INTO roles (ulb_id, key, label, base_role) VALUES (1, 'pmu_officer', 'PMU Officer', 'pmu_officer') ON CONFLICT DO NOTHING`);
-  await db.query(`INSERT INTO role_permissions (ulb_id, role_key, action, allowed) VALUES (1, 'pmu_officer', 'reform.approve', true) ON CONFLICT DO NOTHING`);
+  await db.query(`INSERT INTO role_permissions (ulb_id, role_key, action, allowed) VALUES (1, 'pmu_officer', 'reform.review', true) ON CONFLICT DO NOTHING`);
   const { invalidatePerms } = await import('../perms.ts');
   invalidatePerms();
   const p = (await ind('R09-S2', pmu)).periods.find((x) => x.key === M)!;
@@ -136,5 +140,14 @@ await check('a person given two roles cannot take two steps on one report', asyn
 });
 
 console.log(`reforms: ${passed} checks passed`);
+await check('a report the Commissioner approved under the first order still gets the final approval', async () => {
+  const per = reformPeriods('quarterly', indiaDate())[2].key;
+  const rid = (await piu.post('/api/reforms/indicators/R02-S1/report', { period: per, result: 'pass', files: [await photo()] })).json().id as number;
+  assert.equal((await pmu.post(`/api/reforms/reports/${rid}/decide`, { decision: 'forward' })).statusCode, 200);
+  await db.query(`UPDATE reform_reports SET status = 'approved' WHERE id = $1`, [rid]);
+  await db.query(`INSERT INTO reform_steps (report_id, step, note, by_user) SELECT $1, 'approved', '', id FROM users WHERE email = 'commissioner@gwmc.local'`, [rid]);
+  assert.equal((await comm.post(`/api/reforms/reports/${rid}/decide`, { decision: 'forward' })).json().status, 'reviewed');
+});
+
 await app.close();
 process.exit(0);

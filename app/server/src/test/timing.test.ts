@@ -183,7 +183,7 @@ await check('W-04, W-05 and W-11 are one monthly report for the whole project, f
   assert.equal(r.statusCode, 200, r.body);
   const rep = (await pi(w5.code, pmu)).periods[0].report!;
   assert.equal(rep.suggested, 'fail');
-  for (const who of [pmu, comm, pdmc]) assert.equal((await who.post(`/api/reforms/reports/${rep.id}/decide`, { decision: 'forward' })).statusCode, 200);
+  for (const who of [pmu, pdmc, comm]) assert.equal((await who.post(`/api/reforms/reports/${rep.id}/decide`, { decision: 'forward' })).statusCode, 200);
   const a = (await pmu.get('/api/actions')).json().actions.find((x: { indicator: string }) => x.indicator === 'W-05');
   assert.equal(a.reform, 'R06');
   const v = (await pmu.get('/api/reforms/verified')).json().reports.find((x: { show: string }) => x.show === 'W-05');
