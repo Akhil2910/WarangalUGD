@@ -1,6 +1,6 @@
 /**
  * Landing page shown before sign-in: the Compliance Monitoring System and its projects.
- * The Warangal UGD Tracker opens the sign-in; the other projects are listed (edit PROJECTS below as each comes on line).
+ * The Warangal UGD Tracker opens the sign-in; a project with a url opens its own site; the other projects are listed (edit PROJECTS below as each comes on line).
  */
 import type { ReactNode } from 'react';
 import { LandingBg } from './LandingBg.tsx';
@@ -8,7 +8,7 @@ import { LandingBg } from './LandingBg.tsx';
 /** The NIUM logo, served from web/public; hidden if the file is missing. */
 const NIUM_LOGO = '/nium-logo.png';
 
-interface Project { key: string; name: string; place: string; text: string; live: boolean; icon: ReactNode }
+interface Project { key: string; name: string; place: string; text: string; live: boolean; /** the project's own site, when it is not this app */ url?: string; icon: ReactNode }
 
 const I = (d: string) => <svg viewBox="0 0 24 24" aria-hidden><path d={d} /></svg>;
 const PROJECTS: Project[] = [
@@ -23,7 +23,7 @@ const PROJECTS: Project[] = [
     icon: I('M4 21V10l5-3v14M9 21V4l6 3v14M15 21v-9l5 2v7M2 21h20'),
   },
   {
-    key: 'iccc', name: 'AI-ICCC Khammam–Warangal–Karimnagar Corridor', place: 'Khammam · Warangal · Karimnagar', live: false,
+    key: 'iccc', name: 'AI-ICCC Khammam–Warangal–Karimnagar Corridor', place: 'Khammam · Warangal · Karimnagar', live: true, url: 'https://iccc.nium.org.in',
     text: 'The AI-enabled Integrated Command and Control Centre for the three-city corridor.',
     icon: I('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18'),
   },
@@ -93,7 +93,9 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
                 <h3>{p.name}</h3>
                 <span className="ld-place">{p.place}</span>
                 <p>{p.text}</p>
-                {p.live
+                {p.live && p.url
+                  ? <a className="ld-proj-btn" href={p.url}>Sign in <span aria-hidden>→</span></a>
+                  : p.live
                   ? <button className="ld-proj-btn" onClick={onSignIn}>Sign in <span aria-hidden>→</span></button>
                   : <span className="ld-proj-soon">Opening on this platform</span>}
               </article>
